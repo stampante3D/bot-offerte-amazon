@@ -159,8 +159,14 @@ def fetch_posts(channel):
 
 
 def find_image(msg):
+    ph = msg.select_one(".tgme_widget_message_photo_wrap")
+    if ph:
+        m = re.search(r"url\(['\"]?([^'\")]+)", ph.get("style", ""))
+        if m:
+            return m.group(1)
     lp = msg.select_one("a.tgme_widget_message_link_preview")
-    if lp and lp.get("href") and lp.select_one(".link_preview_image, .link_preview_right_image"):
+    if lp and lp.get("href") and lp.select_one(".link_preview_image, .link_preview_right_image") \
+            and not is_amazon(lp["href"]):
         return lp["href"]
     for el in msg.select(".tgme_widget_message_photo_wrap, .link_preview_image, .link_preview_right_image"):
         m = re.search(r"url\(['\"]?([^'\")]+)", el.get("style", ""))
@@ -268,10 +274,44 @@ def tg(method, payload):
     return data
 
 
+def scarica_immagine(url):
+    try:
+        r = requests.get(url, headers=UA, timeout=15)
+        ctype = r.headers.get("Content-Type", "")
+        if r.status_code == 200 and ctype.startswith("image/") and 1000 < len(r.content) < 9_000_000:
+            return r.content, ctype
+    except Exception:
+        pass
+    return None, None
+
+
 def publish(post):
-    payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML"}
+    markup = None
     if post["link"] and BUTTON_TEXT:
-        payload["reply_markup"] = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": post["link"]}]]}
+        markup = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": post["link"]}]]}
+
+    # 1) foto vera caricata dal bot (resa migliore, funziona con tutte le fonti)
+    if post["image"] and len(BeautifulSoup(post["text"], "html.parser").get_text()) <= 1000:
+        data, ctype = (None, None) if DRY_RUN else scarica_immagine(post["image"])
+        if DRY_RUN:
+            print("[DRY] sendPhoto", post["image"]); print(post["text"]); return
+        if data:
+            form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML"}
+            if markup:
+                form["reply_markup"] = json.dumps(markup)
+            try:
+                r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto", data=form,
+                                  files={"photo": ("offerta.jpg", data, ctype)}, timeout=30)
+                if r.json().get("ok"):
+                    return
+                print("sendPhoto non riuscito:", r.json().get("description"))
+            except Exception as e:
+                print("sendPhoto errore:", e)
+
+    # 2) testo con anteprima immagine
+    payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML"}
+    if markup:
+        payload["reply_markup"] = markup
     if post["image"]:
         payload["link_preview_options"] = {"url": post["image"], "prefer_large_media": True,
                                            "show_above_text": True}
