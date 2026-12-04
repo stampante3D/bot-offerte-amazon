@@ -189,3 +189,92 @@ def applica(data, prezzo=None, vecchio=None, etichetta="OFFERTA DEL GIORNO"):
     except Exception:
         return data
     return cornice(data, prezzo, vecchio, etichetta)
+
+
+def _a_capo(d, testo, font, larghezza, max_righe):
+    parole, righe, cur = testo.split(), [], ""
+    for p in parole:
+        prova = (cur + " " + p).strip()
+        if d.textlength(prova, font=font) <= larghezza:
+            cur = prova
+        else:
+            if cur:
+                righe.append(cur)
+            cur = p
+        if len(righe) == max_righe:
+            break
+    if cur and len(righe) < max_righe:
+        righe.append(cur)
+    if len(righe) == max_righe and " ".join(righe) != " ".join(parole):
+        righe[-1] = righe[-1].rstrip(",;:-") + "…"
+    return righe
+
+
+def scheda(titolo, prezzo=None, vecchio=None, etichetta="OFFERTA DEL GIORNO",
+           titolo_canale="OFFERTE AMAZON FOTOGRAFIA"):
+    """Card grafica del canale senza foto: nome prodotto e prezzo in grande."""
+    W, H = 800, 800
+    col = _colore(etichetta)
+    img = Image.new("RGB", (W, H), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    # fondo: leggera sfumatura del colore dell'offerta
+    for y in range(112, H - 84):
+        t = (y - 112) / (H - 196)
+        c = tuple(int(255 - (255 - v) * 0.10 * t) for v in col)
+        d.line([(0, y), (W, y)], fill=c)
+
+    # fascia alta
+    d.polygon([(0, 0), (W, 0), (W, 104), (0, 84)], fill=SCURO)
+    d.polygon([(0, 84), (W, 104), (W, 112), (0, 92)], fill=ARANCIO)
+    f = _font(46)
+    tw = d.textlength(titolo_canale, font=f)
+    d.text(((W - tw) / 2, 14), titolo_canale, font=f, fill=(255, 255, 255))
+
+    # icona grande del tipo di offerta
+    d.ellipse([W / 2 - 46, 150, W / 2 + 46, 242], fill=col)
+    _icona(d, etichetta, W / 2, 196, 28)
+
+    # nome prodotto (fino a 3 righe)
+    titolo = (titolo or "").upper()
+    for size in (66, 58, 50, 44):
+        ft = _font(size)
+        righe = _a_capo(d, titolo, ft, W - 90, 3)
+        if len(righe) <= 3 and not righe[-1].endswith("…") or size == 44:
+            break
+    y = 268
+    for r in righe:
+        rw = d.textlength(r, font=ft)
+        d.text(((W - rw) / 2, y), r, font=ft, fill=SCURO)
+        y += int(size * 1.18)
+
+    # prezzo
+    if prezzo:
+        y = max(y + 18, 470)
+        fp, fv = _font(104), _font(44)
+        if vecchio:
+            tv = d.textlength(vecchio, font=fv)
+            xv = (W - tv) / 2
+            d.text((xv, y), vecchio, font=fv, fill=GRIGIO)
+            bb = d.textbbox((xv, y), vecchio, font=fv)
+            ym = (bb[1] + bb[3]) // 2
+            d.line([(bb[0] - 4, ym), (bb[2] + 4, ym)], fill=ROSSO, width=5)
+            y += 52
+        tp = d.textlength(prezzo, font=fp)
+        bw, bh = tp + 60, 140
+        x0, y0 = (W - bw) / 2, y
+        d.rounded_rectangle([x0 + 6, y0 + 7, x0 + bw + 6, y0 + bh + 7], radius=22, fill=(0, 0, 0))
+        d.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], radius=22, fill=col, outline=SCURO, width=4)
+        d.text(((W - tp) / 2, y0 + 6), prezzo, font=fp, fill=(255, 255, 255), stroke_width=2, stroke_fill=SCURO)
+
+    # fascia bassa
+    d.polygon([(0, H - 84), (W, H - 104), (W, H), (0, H)], fill=col)
+    d.polygon([(0, H - 92), (W, H - 112), (W, H - 104), (0, H - 84)], fill=SCURO)
+    fe = _font(42)
+    te = d.textlength(etichetta, font=fe)
+    x = (W - te + 56) / 2
+    _icona(d, etichetta, x - 34, H - 44, 20)
+    d.text((x, H - 72), etichetta, font=fe, fill=(255, 255, 255))
+
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=90)
+    return out.getvalue()

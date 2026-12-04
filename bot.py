@@ -292,7 +292,8 @@ def voci_lista(testo, links, fonte, massimo):
         if a_blocchi:
             testo_post = template.componi(v, CONFIG, link)
             if testo_post:
-                posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True},
+                posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True,
+                                   "scheda_titolo": template.estrai(v)["titolo"]},
                                   **template.dati_grafica(v)))
                 if len(posts) >= massimo:
                     break
@@ -302,7 +303,8 @@ def voci_lista(testo, links, fonte, massimo):
         resto = " ".join(righe[1:]).replace("(", " ").replace(")", " ")
         nota = titolo + "\n" + resto + ("\nminimo storico" if "più basso" in low or "minimo" in low else "")
         testo_post = template.componi_manuale(nota, link)
-        posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True},
+        posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True,
+                           "scheda_titolo": titolo},
                           **template.dati_grafica(nota)))
         if len(posts) >= massimo:
             break
@@ -410,6 +412,25 @@ def publish(post):
                 print("sendPhoto non riuscito:", r.json().get("description"))
             except Exception as e:
                 print("sendPhoto errore:", e)
+
+    # 1b) nessuna foto ma nome e prezzo: card grafica del canale
+    if not post["image"] and post.get("scheda_titolo") and post.get("prezzo") \
+            and CONFIG.get("grafica_canale", True):
+        if DRY_RUN:
+            print("[DRY] scheda", post["scheda_titolo"], post.get("prezzo")); print(post["text"]); return
+        try:
+            data = grafica.scheda(post["scheda_titolo"], post.get("prezzo"), post.get("vecchio"),
+                                  post.get("etichetta") or "OFFERTA DEL GIORNO")
+            form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML"}
+            if markup:
+                form["reply_markup"] = json.dumps(markup)
+            r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto", data=form,
+                              files={"photo": ("offerta.jpg", data, "image/jpeg")}, timeout=30)
+            if r.json().get("ok"):
+                return
+            print("scheda non inviata:", r.json().get("description"))
+        except Exception as e:
+            print("scheda errore:", e)
 
     # 2) testo con anteprima immagine
     payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML"}
