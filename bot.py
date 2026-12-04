@@ -343,8 +343,6 @@ def build_lista(msg, fonte):
 
 def lista_da_messaggio(testo, urls_extra=()):
     """Messaggio inoltrato al bot con un elenco di offerte: un post per voce (max 10)."""
-    if not re.search(r"\n\s*[•·▪️\-]\s+", "\n" + testo):
-        return []
     links = []
 
     def sost(m):
