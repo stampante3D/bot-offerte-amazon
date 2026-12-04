@@ -162,5 +162,18 @@
       "caricatore",
       "filtri nd"
     ]
-  }
+  },
+  "parole_escluse_sempre": [
+    "smartphone",
+    "iphone",
+    "galaxy",
+    "cellulare",
+    "telefono",
+    "pixel 9",
+    "pixel 10",
+    "xiaomi redmi",
+    "oppo",
+    "realme",
+    "motorola"
+  ]
 }

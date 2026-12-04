@@ -36,6 +36,7 @@ BUTTON_TEXT = CONFIG.get("testo_pulsante", "🛒 Vai all'offerta")
 REPLACE_TEXT = CONFIG.get("sostituzioni_testo", {})
 NO_DUP_DAYS = float(CONFIG.get("giorni_anti_doppioni", 3))
 PAUSA = CONFIG.get("pausa_notturna") or {}
+SEMPRE_ESCLUSE = CONFIG.get("parole_escluse_sempre", [])  # mai pubblicate, da nessuna fonte
 TZ = ZoneInfo("Europe/Rome")
 
 # Fonti: nuovo formato "fonti" oppure vecchio "canale_sorgente"
@@ -247,7 +248,7 @@ def build_post(msg, fonte):
         incluse = CONFIG.get("liste_parole", {}).get(incluse, [])
     if incluse and not words_match(plain, incluse):
         return None, "fuori tema"
-    if words_match(plain, fonte.get("parole_da_escludere") or []):
+    if words_match(plain, (fonte.get("parole_da_escludere") or []) + SEMPRE_ESCLUSE):
         return None, "parola esclusa"
     links = []
     text = to_tg_html(body, links, source).strip()
@@ -287,7 +288,7 @@ def voci_lista(testo, links, fonte, massimo):
         low = v.lower()
         if incluse and not words_match(low, incluse):
             continue
-        if words_match(low, fonte.get("parole_da_escludere") or []):
+        if words_match(low, (fonte.get("parole_da_escludere") or []) + SEMPRE_ESCLUSE):
             continue
         if a_blocchi:
             testo_post = template.componi(v, CONFIG, link)
