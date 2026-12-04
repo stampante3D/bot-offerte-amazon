@@ -133,8 +133,11 @@ def cornice(data, prezzo=None, vecchio=None, etichetta="OFFERTA DEL GIORNO",
     # foto al centro, adattata senza deformarla
     top, bottom = 118, H - 112
     box_w, box_h = W - 40, bottom - top - 10
-    s = min(box_w / src.width, box_h / src.height)
+    s = min(box_w / src.width, box_h / src.height, 2.2)  # foto piccole: ingrandisco al massimo 2,2x
     ph = src.resize((max(1, int(src.width * s)), max(1, int(src.height * s))), Image.LANCZOS)
+    if s > 1.3:
+        from PIL import ImageFilter
+        ph = ph.filter(ImageFilter.UnsharpMask(radius=2, percent=80, threshold=2))
     img.paste(ph, ((W - ph.width) // 2, top + 5 + (box_h - ph.height) // 2))
 
     # fascia alta

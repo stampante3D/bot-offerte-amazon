@@ -1,6 +1,7 @@
 {
   "canale_destinazione": "amazon_fotografia",
   "tag_affiliato": "iliuks-21",
+  "canale_bozze": "amazon_fotografia_bozze",
   "max_minuti_vecchiaia_post": 60,
   "testo_pulsante": "🛒 Vedi su Amazon",
   "usa_template": true,

@@ -358,6 +358,56 @@ def lista_da_messaggio(testo, urls_extra=()):
     return voci_lista(t, links, {}, 10)
 
 
+# ---------- foto dall'anteprima di Telegram (canale bozze pubblico) ----------
+
+BOZZE = (CONFIG.get("canale_bozze") or "").lstrip("@")
+_cache_anteprime = {}
+
+
+def anteprima(link):
+    """Pubblica il link nel canale bozze, legge foto e titolo dell'anteprima creata da Telegram,
+    poi cancella la bozza. Restituisce {"img": url|None, "titolo": str|None}."""
+    vuoto = {"img": None, "titolo": None}
+    if not BOZZE or not link or DRY_RUN:
+        return vuoto
+    if link in _cache_anteprime:
+        return _cache_anteprime[link]
+    try:
+        r = tg("sendMessage", {"chat_id": "@" + BOZZE, "text": link,
+                               "link_preview_options": {"url": link, "prefer_large_media": True}})
+        mid = r["result"]["message_id"]
+    except Exception as e:
+        print("bozza non inviata:", e)
+        return vuoto
+    out = dict(vuoto)
+    for tentativo in range(4):
+        time.sleep(2 + tentativo)
+        try:
+            p = requests.get(f"https://t.me/s/{BOZZE}", headers=UA, timeout=20)
+            soup = BeautifulSoup(p.text, "html.parser")
+            msg = soup.select_one(f'.tgme_widget_message[data-post$="/{mid}"]')
+            if not msg:
+                continue
+            el = msg.select_one(".link_preview_image, .link_preview_right_image")
+            if el:
+                m = re.search(r"url\(['\"]?([^'\")]+)", el.get("style", ""))
+                if m:
+                    out["img"] = m.group(1)
+            t = msg.select_one(".link_preview_title")
+            if t and t.get_text(strip=True):
+                out["titolo"] = t.get_text(" ", strip=True)
+            if out["img"]:
+                break
+        except Exception as e:
+            print("anteprima non letta:", e)
+    try:
+        tg("deleteMessage", {"chat_id": "@" + BOZZE, "message_id": mid})
+    except Exception:
+        pass
+    _cache_anteprime[link] = out
+    return out
+
+
 # ---------- pubblicazione ----------
 
 def tg(method, payload):
@@ -387,6 +437,10 @@ def publish(post):
     markup = None
     if post["link"] and BUTTON_TEXT:
         markup = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": post["link"]}]]}
+
+    # 0) nessuna foto: la prendo dall'anteprima del link (canale bozze)
+    if not post["image"] and post.get("link") and BOZZE:
+        post["image"] = anteprima(post["link"])["img"]
 
     # 1) foto vera caricata dal bot (resa migliore, funziona con tutte le fonti)
     if post["image"] and len(BeautifulSoup(post["text"], "html.parser").get_text()) <= 1000:
@@ -652,15 +706,21 @@ def link_manuali(state):
         nota = re.sub(r"https?://\S+", "", testo)
         inoltrato = bool(m.get("forward_origin") or m.get("forward_from_chat") or m.get("forward_from"))
         testo_post = template.componi(testo, CONFIG, link) if inoltrato else None
+        ant = {"img": None, "titolo": None}
         if not testo_post:
+            senza_parole = not re.sub(r"(?i)\b(usato|seconda mano|warehouse|lampo|minimo|storico)\b|[^A-Za-zÀ-ÿ]", "", nota)
+            if senza_parole or not template.estrai(nota)["titolo"]:
+                ant = anteprima(link)
+                if ant["titolo"]:
+                    nota = template._clean_title(ant["titolo"], 110) + "\n" + nota
             testo_post = template.componi_manuale(nota, link)
         post = dict({"text": testo_post, "link": link, "image": None, "anteprima_link": True,
                      "scheda_titolo": template.estrai(testo if inoltrato else nota)["titolo"]},
                     **template.dati_grafica(testo))
         try:
             data = scarica_foto_telegram(m["photo"][-1]["file_id"]) if m.get("photo") else None
-            if not data:  # foto dell'anteprima del post inoltrato (es. Occasioni Fotografiche)
-                for img_url in immagini_anteprima(m):
+            if not data:  # foto dell'anteprima del post inoltrato o del link Amazon
+                for img_url in immagini_anteprima(m) + ([ant["img"]] if ant["img"] else [anteprima(link)["img"]]):
                     data, _ = scarica_immagine(img_url)
                     if data:
                         break
