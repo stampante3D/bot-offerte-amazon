@@ -15,7 +15,7 @@ SAVING_HINT = re.compile(r"\(\s*-|risparmi|-\s*$", re.I)
 HEADERS = re.compile(
     r"offerta amazon seconda mano|amazon seconda mano|seconda mano|prezzo bomba!*|offerta lampo|"
     r"minimo storico|prezzo al minimo storico|errore di prezzo|super offerta|offertona|"
-    r"top offerta|warehouse|🇨🇳 ?aliexpress|amazon\b", re.I)
+    r"top offerta|warehouse|🇨🇳 ?aliexpress", re.I)
 CUT_TITLE = re.compile(r"💰|📉|🔎|🛒|👉|💶|💸|🏷|€|https?://")
 SKIP_LINE = re.compile(r"venduto|spedit|condizion|link affiliato|acquista|#adv|iscriviti|coupon|codice|"
                        r"consegna|garanzia|pezzo unico|disponibil", re.I)
@@ -27,7 +27,8 @@ COND = [
     (r"condizioni accettabili|accettabile", "Condizioni accettabili"),
     (r"ricondizionat", "Ricondizionato"),
 ]
-SHOUT = re.compile(r"prezzo|offerta|affare|sconto|imperdibile|assurdo|bomba|pazzesco|errore|top|wow", re.I)
+SHOUT = re.compile(r"prezzo|offerta|affare|sconto|imperdibile|assurdo|bomba|pazzesco|errore|top|wow|"
+                   r"black friday|cyber monday|check-?out|extra", re.I)
 
 CATEGORIE = [
     ("obiettivi", r"obiettiv|\blens\b|\bmm f/?\d|teleobiettivo|grandangolo"),
@@ -104,8 +105,9 @@ def estrai(plain):
             "lampo": "offerta lampo" in low or "⚡" in plain,
             "usato": bool(re.search(r"seconda mano|usato|ricondizionat|warehouse", low))}
 
-    # titolo: prima riga "vera" (dopo aver tolto intestazioni ed emoji)
-    for l in lines:
+    # titolo: se la fonte lo marca con 📦 o 👀 uso quella riga, altrimenti la prima riga "vera"
+    marcate = [l for l in lines if l.startswith(("📦", "👀"))]
+    for l in marcate + lines:
         if SKIP_LINE.search(l) and not HEADERS.search(l):
             continue
         letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", l)

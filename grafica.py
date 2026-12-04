@@ -29,8 +29,8 @@ def schema_warehouse(img):
         return False
     px = img.convert("RGB").load()
     scuro = lambda p: sum(p) < 200
-    # fascia scura in alto a sinistra e in basso a sinistra, bianco al centro
-    return scuro(px[5, 5]) and scuro(px[5, 640]) and sum(px[400, 400]) > 600
+    # fascia scura in alto a sinistra e in basso a sinistra, fondo chiaro a destra sotto il prezzo
+    return scuro(px[5, 5]) and scuro(px[5, 640]) and (sum(px[790, 330]) > 600 or sum(px[700, 400]) > 600)
 
 
 def copri(data, prezzo=None, vecchio=None, titolo_canale="OFFERTE AMAZON FOTOGRAFIA",
