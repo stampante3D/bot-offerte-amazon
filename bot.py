@@ -381,10 +381,21 @@ def anteprima(link):
         print("bozza non inviata:", e)
         return vuoto
     out = dict(vuoto)
-    for tentativo in range(4):
-        time.sleep(2 + tentativo)
+    inizio = time.time()
+    rinnovato = False
+    while time.time() - inizio < 50:
+        time.sleep(3)
+        # l'anteprima la crea Telegram con calma: se tarda, ritocco il messaggio per sollecitarla
+        if not rinnovato and time.time() - inizio > 18:
+            rinnovato = True
+            try:
+                tg("editMessageText", {"chat_id": "@" + BOZZE, "message_id": mid, "text": link + " ",
+                                       "link_preview_options": {"url": link, "prefer_large_media": True}})
+            except Exception:
+                pass
         try:
-            p = requests.get(f"https://t.me/s/{BOZZE}", headers=UA, timeout=20)
+            p = requests.get(f"https://t.me/s/{BOZZE}", params={"before": mid + 1, "_": int(time.time())},
+                             headers=UA, timeout=20)
             soup = BeautifulSoup(p.text, "html.parser")
             msg = soup.select_one(f'.tgme_widget_message[data-post$="/{mid}"]')
             if not msg:
@@ -401,6 +412,7 @@ def anteprima(link):
                 break
         except Exception as e:
             print("anteprima non letta:", e)
+    print(f"[bozze] anteprima {'trovata' if out['img'] else 'NON trovata'} in {int(time.time() - inizio)}s")
     try:
         tg("deleteMessage", {"chat_id": "@" + BOZZE, "message_id": mid})
     except Exception:
