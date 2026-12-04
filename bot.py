@@ -635,19 +635,16 @@ def link_manuali(state):
         testo_post = template.componi(testo, CONFIG, link) if inoltrato else None
         if not testo_post:
             testo_post = template.componi_manuale(nota, link)
-        post = dict({"text": testo_post, "link": link, "image": None}, **template.dati_grafica(testo))
+        post = dict({"text": testo_post, "link": link, "image": None, "anteprima_link": True,
+                     "scheda_titolo": template.estrai(testo if inoltrato else nota)["titolo"]},
+                    **template.dati_grafica(testo))
         try:
             data = scarica_foto_telegram(m["photo"][-1]["file_id"]) if m.get("photo") else None
             if data:
                 post["image"] = "telegram"
                 invia_foto(post, data)
             else:
-                payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML",
-                           "link_preview_options": {"url": link, "prefer_large_media": True,
-                                                    "show_above_text": True}}
-                if BUTTON_TEXT:
-                    payload["reply_markup"] = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": link}]]}
-                tg("sendMessage", payload)
+                publish(post)  # card grafica se ci sono nome e prezzo, altrimenti anteprima Amazon
             key = offer_key(link)
             if key:
                 state["pubblicati"][key] = int(datetime.now(timezone.utc).timestamp())

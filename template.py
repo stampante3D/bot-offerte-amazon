@@ -81,6 +81,7 @@ def _prices(line):
 
 def _clean_title(t, max_len):
     t = HEADERS.sub(" ", t)
+    t = re.split(r"\s\d[\d.,]*\s?€", t)[0]     # prezzo in coda ("... 189€")
     t = CUT_TITLE.split(t)[0]
     t = re.sub(r"^[^\wÀ-ÿ]+", "", t)          # emoji/simboli iniziali
     t = re.sub(r"^\d{1,2}\s?%[^\wÀ-ÿ]*", "", t)  # sconto in testa ("-43%‼️ Nome")
