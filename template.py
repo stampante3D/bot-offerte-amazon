@@ -208,3 +208,48 @@ def componi(plain, cfg, link=None):
         icona = "🛡️" if "Garanzia" in d["venditore"] else "🚚"
         righe += ["", f"{icona} " + html.escape(d["venditore"])]
     return "\n".join(righe).strip()
+
+
+def componi_manuale(nota, link):
+    """Post per un link mandato a mano: nota libera (facoltativa) con eventuali prezzi."""
+    nota = (nota or "").strip()
+    low = nota.lower()
+    d = estrai(nota) if nota else {"prezzo": None, "vecchio": None, "coupon": None, "condizione": None}
+    usato = bool(re.search(r"usato|seconda mano|warehouse|ricondizionat", low))
+    if usato:
+        righe = ["♻️ <b><i>OFFERTA USATO GARANTITO AMAZON</i></b> ♻️", "🏷️ <b>OFFERTA WAREHOUSE</b>"]
+    elif "lampo" in low:
+        righe = ["⚡️ <b><i>OFFERTA LAMPO</i></b> ⚡️"]
+    elif "minimo" in low:
+        righe = ["📉 <b><i>MINIMO STORICO</i></b> 📉"]
+    else:
+        righe = ["🔥 <b><i>OFFERTA DEL GIORNO</i></b> 🔥"]
+
+    # testo libero: le righe senza prezzi diventano la descrizione
+    descr = []
+    for l in nota.split("\n"):
+        l2 = l.strip()
+        if not l2 or PRICE_RE.search(l2) or re.search(r"https?://", l2):
+            continue
+        if re.fullmatch(r"(?i)(usato|seconda mano|warehouse|lampo|offerta lampo|minimo|minimo storico)[!. ]*", l2):
+            continue
+        descr.append(html.escape(l2))
+    if descr:
+        righe += ["", "👀 " + "\n".join(descr)]
+
+    if usato and d.get("condizione"):
+        righe += ["", "🔍 Stato: <b>Usato - " + html.escape(d["condizione"]) + "</b>"]
+    cur = _to_float(d["prezzo"]) if d.get("prezzo") else None
+    old = _to_float(d["vecchio"]) if d.get("vecchio") else None
+    if cur:
+        if not (usato and d.get("condizione")):
+            righe.append("")
+        if old and old > cur:
+            pct = round((1 - cur / old) * 100)
+            righe.append(f"💰 <s>{_fmt(d['vecchio'])}</s> ➜ A soli <b>{_fmt(d['prezzo'])}</b> <b>(-{pct}%)</b>")
+        else:
+            righe.append(f"💰 A soli <b>{_fmt(d['prezzo'])}</b>")
+    if d.get("coupon"):
+        righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"]) + "!"))
+    righe += ["", f'🔎 <a href="{html.escape(link)}">{html.escape(link)}</a>']
+    return "\n".join(righe)

@@ -403,6 +403,94 @@ def run_fonte(fonte, state, now, pausa):
     return n
 
 
+# ---------- link mandati a mano al bot in privato ----------
+
+def admin_ids():
+    try:
+        r = tg("getChatAdministrators", {"chat_id": DEST})
+        return {a["user"]["id"] for a in r["result"] if not a["user"].get("is_bot")}
+    except Exception as e:
+        print("Impossibile leggere gli amministratori:", e)
+        return set()
+
+
+def rispondi(chat_id, testo):
+    try:
+        tg("sendMessage", {"chat_id": chat_id, "text": testo, "parse_mode": "HTML",
+                           "link_preview_options": {"is_disabled": True}})
+    except Exception as e:
+        print("Risposta non inviata:", e)
+
+
+def link_manuali(state):
+    """Legge i messaggi privati al bot: chi è admin del canale può far pubblicare un link Amazon."""
+    try:
+        r = tg("getUpdates", {"offset": state.get("tg_offset", 0), "timeout": 0,
+                              "allowed_updates": ["message"]})
+    except Exception as e:
+        print("getUpdates non riuscito:", e)
+        return 0
+    updates = r.get("result", [])
+    if not updates:
+        return 0
+    admins = admin_ids()
+    n = 0
+    for u in updates:
+        state["tg_offset"] = u["update_id"] + 1
+        m = u.get("message") or {}
+        chat = m.get("chat", {})
+        if chat.get("type") != "private":
+            continue
+        if m.get("from", {}).get("id") not in admins:
+            print("Messaggio da utente non autorizzato, ignorato.")
+            continue
+        testo = m.get("text") or m.get("caption") or ""
+        if testo.strip().startswith("/start"):
+            rispondi(chat["id"], "👋 Ciao! Mandami un link Amazon (anche dall'app) e lo pubblico su "
+                     f"{DEST}.\nPuoi aggiungere una frase e i prezzi, es: <i>Obiettivo top 189€ invece di 279€</i>.\n"
+                     "Scrivi <i>usato</i>, <i>lampo</i> o <i>minimo</i> per cambiare l'intestazione. "
+                     "Se mandi una foto con il link nella didascalia, uso la tua foto.")
+            continue
+        urls = re.findall(r"https?://\S+", testo)
+        for ent in (m.get("entities") or []) + (m.get("caption_entities") or []):
+            if ent.get("type") == "text_link":
+                urls.append(ent["url"])
+        link = None
+        for u2 in urls:
+            link = convert_amazon(u2.rstrip(").,;!"))
+            if link:
+                break
+        if not link:
+            rispondi(chat["id"], "⚠️ Non trovo un link Amazon in questo messaggio.")
+            continue
+        nota = re.sub(r"https?://\S+", "", testo)
+        post = {"text": template.componi_manuale(nota, link), "link": link, "image": None}
+        try:
+            if m.get("photo"):
+                form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML",
+                        "photo": m["photo"][-1]["file_id"]}
+                if BUTTON_TEXT:
+                    form["reply_markup"] = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": link}]]}
+                tg("sendPhoto", form)
+            else:
+                payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML",
+                           "link_preview_options": {"url": link, "prefer_large_media": True,
+                                                    "show_above_text": True}}
+                if BUTTON_TEXT:
+                    payload["reply_markup"] = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": link}]]}
+                tg("sendMessage", payload)
+            key = offer_key(link)
+            if key:
+                state["pubblicati"][key] = int(datetime.now(timezone.utc).timestamp())
+            n += 1
+            rispondi(chat["id"], "✅ Pubblicato su " + DEST)
+            print("[manuale] link pubblicato.")
+        except Exception as e:
+            rispondi(chat["id"], f"❌ Non sono riuscito a pubblicare: {html.escape(str(e))}")
+            print("[manuale] errore:", e)
+    return n
+
+
 def prova(n):
     """Pubblica subito le N offerte più recenti (alternando le fonti), senza toccare lo stato."""
     candidati = []
@@ -438,7 +526,8 @@ def main():
     limite = now.timestamp() - NO_DUP_DAYS * 86400
     state["pubblicati"] = {k: v for k, v in state["pubblicati"].items() if v >= limite}
     pausa = in_pausa(now)
-    totale = sum(run_fonte(f, state, now, pausa) for f in FONTI)
+    totale = link_manuali(state)  # i tuoi link: anche di notte
+    totale += sum(run_fonte(f, state, now, pausa) for f in FONTI)
     save_state(state)
     print(f"Fatto. Pubblicati: {totale}." + (" (pausa notturna)" if pausa else ""))
 
