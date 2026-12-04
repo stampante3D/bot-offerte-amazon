@@ -17,6 +17,40 @@ ROSSO = (226, 45, 35)
 GRIGIO = (120, 120, 128)
 
 
+# colore per tipo di offerta (fascia bassa + badge prezzo)
+STILI = {
+    "OFFERTA LAMPO": (226, 35, 45),
+    "MINIMO STORICO": (22, 163, 74),
+    "USATO GARANTITO AMAZON": (14, 132, 214),
+    "OFFERTA DEL GIORNO": ARANCIO,
+}
+
+
+def _colore(etichetta):
+    return STILI.get(etichetta, ARANCIO)
+
+
+def _icona(d, tipo, cx, cy, r, col=(255, 255, 255)):
+    """Icone vettoriali semplici: fulmine, grafico in discesa, ricicla, fiamma."""
+    if tipo == "OFFERTA LAMPO":
+        d.polygon([(cx + r*0.15, cy - r), (cx - r*0.6, cy + r*0.1), (cx - r*0.05, cy + r*0.1),
+                   (cx - r*0.2, cy + r), (cx + r*0.6, cy - r*0.15), (cx + r*0.05, cy - r*0.15)], fill=col)
+    elif tipo == "MINIMO STORICO":
+        pts = [(cx - r, cy - r*0.7), (cx - r*0.3, cy - r*0.05), (cx + r*0.05, cy - r*0.4), (cx + r*0.7, cy + r*0.45)]
+        d.line(pts, fill=col, width=max(4, int(r*0.28)), joint="curve")
+        d.polygon([(cx + r, cy + r*0.8), (cx + r*0.25, cy + r*0.75), (cx + r*0.9, cy + r*0.05)], fill=col)
+    elif tipo == "USATO GARANTITO AMAZON":
+        w = max(4, int(r*0.26))
+        d.arc([cx - r*0.85, cy - r*0.85, cx + r*0.85, cy + r*0.85], 200, 340, fill=col, width=w)
+        d.arc([cx - r*0.85, cy - r*0.85, cx + r*0.85, cy + r*0.85], 20, 160, fill=col, width=w)
+        d.polygon([(cx + r*0.95, cy - r*0.55), (cx + r*0.95, cy + r*0.05), (cx + r*0.4, cy - r*0.2)], fill=col)
+        d.polygon([(cx - r*0.95, cy + r*0.55), (cx - r*0.95, cy - r*0.05), (cx - r*0.4, cy + r*0.2)], fill=col)
+    else:  # fiamma
+        d.polygon([(cx, cy - r), (cx + r*0.55, cy - r*0.1), (cx + r*0.65, cy + r*0.45), (cx + r*0.35, cy + r*0.9),
+                   (cx - r*0.35, cy + r*0.9), (cx - r*0.65, cy + r*0.45), (cx - r*0.5, cy - r*0.05),
+                   (cx - r*0.2, cy + r*0.15)], fill=col)
+
+
 def _font(size):
     try:
         return ImageFont.truetype(FONT, size)
@@ -70,13 +104,15 @@ def copri(data, prezzo=None, vecchio=None, titolo_canale="OFFERTE AMAZON FOTOGRA
         tp = d.textlength(prezzo, font=fp)
         x = W - 26 - tp
         d.text((x + 3, y + 3), prezzo, font=fp, fill=(0, 0, 0, 60))
-        d.text((x, y), prezzo, font=fp, fill=ARANCIO, stroke_width=2, stroke_fill=SCURO)
+        d.text((x, y), prezzo, font=fp, fill=_colore(etichetta), stroke_width=2, stroke_fill=SCURO)
 
     # 4) fascia bassa del canale con etichetta
-    d.polygon([(0, H - 98), (W, H - 12), (W, H), (0, H)], fill=SCURO)
-    d.polygon([(0, H - 106), (W, H - 20), (W, H - 12), (0, H - 98)], fill=ARANCIO)
+    col = _colore(etichetta)
+    d.polygon([(0, H - 98), (W, H - 12), (W, H), (0, H)], fill=col)
+    d.polygon([(0, H - 106), (W, H - 20), (W, H - 12), (0, H - 98)], fill=SCURO)
     fe = _font(34)
-    d.text((22, H - 56), etichetta, font=fe, fill=(255, 255, 255))
+    _icona(d, etichetta, 36, H - 36, 17)
+    d.text((64, H - 56), etichetta, font=fe, fill=(255, 255, 255))
 
     out = io.BytesIO()
     img.save(out, "JPEG", quality=90)
@@ -108,12 +144,15 @@ def cornice(data, prezzo=None, vecchio=None, etichetta="OFFERTA DEL GIORNO",
     tw = d.textlength(titolo_canale, font=f)
     d.text(((W - tw) / 2, 14), titolo_canale, font=f, fill=(255, 255, 255))
 
-    # fascia bassa con etichetta
-    d.polygon([(0, H - 84), (W, H - 104), (W, H), (0, H)], fill=SCURO)
-    d.polygon([(0, H - 92), (W, H - 112), (W, H - 104), (0, H - 84)], fill=ARANCIO)
-    fe = _font(40)
+    # fascia bassa colorata per tipo, con icona
+    col = _colore(etichetta)
+    d.polygon([(0, H - 84), (W, H - 104), (W, H), (0, H)], fill=col)
+    d.polygon([(0, H - 92), (W, H - 112), (W, H - 104), (0, H - 84)], fill=SCURO)
+    fe = _font(42)
     te = d.textlength(etichetta, font=fe)
-    d.text(((W - te) / 2, H - 70), etichetta, font=fe, fill=(255, 255, 255))
+    x = (W - te + 56) / 2
+    _icona(d, etichetta, x - 34, H - 44, 20)
+    d.text((x, H - 72), etichetta, font=fe, fill=(255, 255, 255))
 
     # badge prezzo (in basso a destra, sopra la foto)
     if prezzo:
@@ -125,7 +164,7 @@ def cornice(data, prezzo=None, vecchio=None, etichetta="OFFERTA DEL GIORNO",
         x1, y2 = W - 24, H - 126
         x0, y0 = x1 - bw, y2 - bh
         d.rounded_rectangle([x0 + 5, y0 + 6, x1 + 5, y2 + 6], radius=18, fill=(0, 0, 0))
-        d.rounded_rectangle([x0, y0, x1, y2], radius=18, fill=ARANCIO, outline=SCURO, width=4)
+        d.rounded_rectangle([x0, y0, x1, y2], radius=18, fill=_colore(etichetta), outline=SCURO, width=4)
         y = y0 + 12
         if vecchio:
             xv = x1 - 22 - tv
