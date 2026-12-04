@@ -1,5 +1,5 @@
 """
-Bot offerte Amazon - copia i nuovi post dal canale sorgente,
+Bot offerte Amazon - legge i nuovi post da uno o più canali sorgente,
 sostituisce il tag affiliato e li pubblica sul canale di destinazione.
 
 Gira ogni 10 minuti su GitHub Actions (gratis). Nessun server da gestire.
@@ -11,8 +11,10 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse, urlencode, parse_qsl, urlunparse
+from zoneinfo import ZoneInfo
 
 import requests
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -24,80 +26,122 @@ STATE_FILE = os.path.join(BASE, "state.json")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
 
-SOURCE = CONFIG["canale_sorgente"].lstrip("@")
 DEST = "@" + CONFIG["canale_destinazione"].lstrip("@")
 TAG = CONFIG["tag_affiliato"]
 MAX_AGE_MIN = int(CONFIG.get("max_minuti_vecchiaia_post", 60))
-ONLY_AMAZON = bool(CONFIG.get("solo_offerte_amazon", True))
 BUTTON_TEXT = CONFIG.get("testo_pulsante", "🛒 Vai all'offerta")
-SKIP_WORDS = [w.lower() for w in CONFIG.get("parole_da_escludere", [])]
 REPLACE_TEXT = CONFIG.get("sostituzioni_testo", {})
+NO_DUP_DAYS = float(CONFIG.get("giorni_anti_doppioni", 3))
+PAUSA = CONFIG.get("pausa_notturna") or {}
+TZ = ZoneInfo("Europe/Rome")
+
+# Fonti: nuovo formato "fonti" oppure vecchio "canale_sorgente"
+FONTI = CONFIG.get("fonti") or [{
+    "canale": CONFIG["canale_sorgente"],
+    "solo_offerte_amazon": CONFIG.get("solo_offerte_amazon", True),
+    "parole_da_escludere": CONFIG.get("parole_da_escludere", []),
+}]
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
-ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d|o/ASIN)/([A-Z0-9]{10})", re.I)
+ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d|o/ASIN|gp/offer-listing)/([A-Z0-9]{10})", re.I)
 AMAZON_HOSTS = ("amazon.", "amzn.to", "amzn.eu", "a.co")
+# parametri da conservare: indicano l'offerta usato/Seconda Mano o il venditore
+KEEP_PARAMS = ("m", "smid", "condition", "aod")
+# negozi/servizi che non portano mai ad Amazon: non li seguo
+NON_AMAZON = ("aliexpress", "ebay.", "temu", "shein", "mediaworld", "unieuro", "euronics",
+              "linktr.ee", "apple.com", "google.com", "whatsapp", "instagram", "facebook", "youtube")
 
 
-# ---------- stato (ultimo post già gestito) ----------
+# ---------- stato ----------
 
 def load_state():
     try:
-        return json.load(open(STATE_FILE, encoding="utf-8"))
+        s = json.load(open(STATE_FILE, encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+        s = {}
+    # migrazione dal vecchio formato (un solo canale)
+    if isinstance(s.get("ultimo_post"), int):
+        s["ultimo_post"] = {FONTI[0]["canale"].lstrip("@"): s["ultimo_post"]}
+    s.setdefault("ultimo_post", {})
+    s.setdefault("pubblicati", {})
+    return s
 
 
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+        json.dump(state, f, indent=1, sort_keys=True)
         f.write("\n")
 
 
-# ---------- link Amazon ----------
+# ---------- link ----------
 
 def is_amazon(url):
     host = (urlparse(url).hostname or "").lower()
     return any(h in host for h in AMAZON_HOSTS)
 
 
-def resolve_short(url):
-    """amzn.to / amzn.eu -> link completo (legge solo il redirect, non apre Amazon)."""
+def resolve(url):
+    """Segue i redirect di un link accorciato fino ad Amazon (senza aprire Amazon)."""
     try:
-        for _ in range(3):
+        for _ in range(5):
+            if "amazon." in (urlparse(url).hostname or ""):
+                break
             r = requests.get(url, headers=UA, allow_redirects=False, timeout=10)
             loc = r.headers.get("Location")
             if not loc:
+                # alcuni accorciatori usano un redirect nella pagina
+                m = re.search(r"""https?://(?:www\.)?amazon\.[a-z.]+/[^"'<>\s]+""", r.text or "")
+                if m:
+                    url = html.unescape(m.group(0))
                 break
-            url = loc
-            if "amazon." in (urlparse(url).hostname or ""):
-                break
-    except requests.RequestException:
+            url = requests.compat.urljoin(url, loc)
+    except Exception:
         pass
     return url
 
 
 def convert_amazon(url):
-    """Restituisce il link pulito col TUO tag. None se non è un link Amazon."""
-    if not is_amazon(url):
-        return None
+    """Restituisce il link col TUO tag (mantenendo l'offerta usato). None se non è Amazon."""
     host = (urlparse(url).hostname or "").lower()
-    if "amazon." not in host:
-        url = resolve_short(url)
-    m = ASIN_RE.search(url)
-    if m:
-        return f"https://www.amazon.it/dp/{m.group(1).upper()}/?tag={TAG}"
-    # link Amazon senza ASIN (es. pagina coupon/ricerca): sostituisco solo il tag
+    if not is_amazon(url):
+        if host.endswith("t.me") or any(x in host for x in NON_AMAZON):
+            return None
+        url = resolve(url)  # accorciatori di terzi (es. amzlink.to)
+        if not is_amazon(url):
+            return None
+    elif "amazon." not in host:
+        url = resolve(url)
+        if "amazon." not in (urlparse(url).hostname or ""):
+            return None
+    url = html.unescape(url)
     p = urlparse(url)
-    q = [(k, v) for k, v in parse_qsl(p.query) if k.lower() not in ("tag", "linkcode", "linkid", "ref_", "ascsubtag")]
-    q.append(("tag", TAG))
-    return urlunparse(p._replace(query=urlencode(q)))
+    params = dict(parse_qsl(p.query.replace("amp;", "")))
+    keep = [(k, params[k]) for k in KEEP_PARAMS if params.get(k)]
+    m = ASIN_RE.search(p.path)
+    if m:
+        asin = m.group(1).upper()
+        path = f"/gp/offer-listing/{asin}/" if "offer-listing" in p.path else f"/dp/{asin}/"
+        return "https://www.amazon.it" + path + "?" + urlencode(keep + [("tag", TAG)])
+    # link Amazon senza ASIN (coupon, ricerche, pagine evento): cambio solo il tag
+    q = [(k, v) for k, v in parse_qsl(p.query.replace("amp;", ""))
+         if k.lower() not in ("tag", "linkcode", "linkid", "ref_", "ascsubtag")]
+    return urlunparse(p._replace(query=urlencode(q + [("tag", TAG)])))
 
 
-# ---------- lettura canale sorgente ----------
+def offer_key(link):
+    """Chiave anti-doppioni: ASIN + venditore (usato e nuovo restano distinti)."""
+    m = ASIN_RE.search(link or "")
+    if not m:
+        return None
+    q = dict(parse_qsl(urlparse(link).query))
+    return m.group(1).upper() + ("-" + (q.get("m") or q.get("smid")) if (q.get("m") or q.get("smid")) else "")
 
-def fetch_posts():
-    r = requests.get(f"https://t.me/s/{SOURCE}", headers=UA, timeout=20)
+
+# ---------- lettura canali ----------
+
+def fetch_posts(channel):
+    r = requests.get(f"https://t.me/s/{channel}", headers=UA, timeout=20)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     posts = []
@@ -129,7 +173,7 @@ KEEP = {"b": "b", "strong": "b", "i": "i", "em": "i", "u": "u", "s": "s",
         "del": "s", "code": "code", "pre": "pre", "blockquote": "blockquote"}
 
 
-def to_tg_html(node, links):
+def to_tg_html(node, links, source):
     out = []
     for ch in node.children:
         if isinstance(ch, NavigableString):
@@ -145,40 +189,52 @@ def to_tg_html(node, links):
         elif name == "a":
             href = ch.get("href", "")
             text = ch.get_text()
+            host = (urlparse(href).hostname or "").lower()
+            if host.endswith("t.me") or host == "linktr.ee":
+                # link ad altri canali/pagine della fonte: solo testo
+                out.append(html.escape(text, quote=False))
+                continue
             new = convert_amazon(href)
             if new:
                 links.append(new)
-                shown = new if text.strip().startswith("http") else html.escape(text, quote=False)
+                shown = html.escape(new, quote=False) if text.strip().startswith("http") else html.escape(text, quote=False)
                 out.append(f'<a href="{html.escape(new)}">{shown}</a>')
-            elif "t.me/" in href and SOURCE.lower() in href.lower():
-                # link interni del canale sorgente (es. #adv, hashtag): solo testo
-                out.append(html.escape(text, quote=False))
             else:
-                out.append(f'<a href="{html.escape(href)}">{to_tg_html(ch, links)}</a>')
+                out.append(f'<a href="{html.escape(href)}">{to_tg_html(ch, links, source)}</a>')
         elif name in KEEP:
-            inner = to_tg_html(ch, links)
+            inner = to_tg_html(ch, links, source)
             out.append(f"<{KEEP[name]}>{inner}</{KEEP[name]}>" if inner.strip() else inner)
         else:
-            out.append(to_tg_html(ch, links))
+            out.append(to_tg_html(ch, links, source))
     return "".join(out)
 
 
-def build_post(msg):
+def words_match(text, words):
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(w.lower()) + r"(?![a-z0-9])", text) for w in words)
+
+
+def build_post(msg, fonte):
     body = msg.select_one(".tgme_widget_message_text")
     if not body:
-        return None
-    links = []
-    text = to_tg_html(body, links).strip()
+        return None, "senza testo"
+    source = fonte["canale"].lstrip("@")
     plain = body.get_text(" ").lower()
-    if ONLY_AMAZON and not links:
-        return None
-    if any(w in plain for w in SKIP_WORDS):
-        return None
+    incluse = fonte.get("parole_incluse") or []
+    if isinstance(incluse, str):  # nome di una lista in "liste_parole"
+        incluse = CONFIG.get("liste_parole", {}).get(incluse, [])
+    if incluse and not words_match(plain, incluse):
+        return None, "fuori tema"
+    if words_match(plain, fonte.get("parole_da_escludere") or []):
+        return None, "parola esclusa"
+    links = []
+    text = to_tg_html(body, links, source).strip()
+    if fonte.get("solo_offerte_amazon", True) and not links:
+        return None, "non Amazon"
     for old, new in REPLACE_TEXT.items():
         text = text.replace(old, new)
-    text = re.sub(r"(?i)@?" + re.escape(SOURCE), "@" + DEST.lstrip("@"), text)
+    text = re.sub(r"(?i)@?" + re.escape(source) + r"\b", DEST, text)
     text = re.sub(r"\n{3,}", "\n\n", text)
-    return {"text": text, "image": find_image(msg), "link": links[0] if links else None}
+    return {"text": text, "image": find_image(msg), "link": links[0] if links else None}, None
 
 
 # ---------- pubblicazione ----------
@@ -187,6 +243,10 @@ def tg(method, payload):
     r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}", json=payload, timeout=20)
     data = r.json()
     if not data.get("ok"):
+        retry = (data.get("parameters") or {}).get("retry_after")
+        if retry and retry < 30:
+            time.sleep(retry + 1)
+            return tg(method, payload)
         raise RuntimeError(f"{method}: {data.get('description')}")
     return data
 
@@ -206,58 +266,83 @@ def publish(post):
     try:
         tg("sendMessage", payload)
     except RuntimeError as e:
-        # piano B: senza anteprima immagine
         print("Riprovo senza immagine:", e)
         payload["link_preview_options"] = {"is_disabled": True}
         try:
             tg("sendMessage", payload)
         except RuntimeError as e2:
-            # piano C: testo semplice se la formattazione dà problemi
             print("Riprovo senza formattazione:", e2)
             payload.pop("parse_mode")
             payload["text"] = BeautifulSoup(post["text"], "html.parser").get_text()
             tg("sendMessage", payload)
 
 
+def in_pausa(now):
+    if not PAUSA:
+        return False
+    h = now.astimezone(TZ).hour
+    a, b = int(PAUSA.get("dalle", 23)), int(PAUSA.get("alle", 7))
+    return (h >= a or h < b) if a > b else (a <= h < b)
+
+
 # ---------- main ----------
+
+def run_fonte(fonte, state, now, pausa):
+    ch = fonte["canale"].lstrip("@")
+    try:
+        posts = fetch_posts(ch)
+    except Exception as e:
+        print(f"[{ch}] impossibile leggere il canale: {e}")
+        return 0
+    if not posts:
+        print(f"[{ch}] nessun post letto.")
+        return 0
+    last = state["ultimo_post"].get(ch)
+    if last is None:
+        state["ultimo_post"][ch] = posts[-1]["id"]
+        print(f"[{ch}] primo avvio: parto dal post {posts[-1]['id']}, pubblico solo i nuovi.")
+        return 0
+    n = 0
+    for p in posts:
+        if p["id"] <= last:
+            continue
+        state["ultimo_post"][ch] = p["id"]
+        if pausa:
+            print(f"[{ch}] #{p['id']} pausa notturna, salto.")
+            continue
+        if p["when"] and (now - p["when"]).total_seconds() > MAX_AGE_MIN * 60:
+            print(f"[{ch}] #{p['id']} troppo vecchio, salto.")
+            continue
+        post, motivo = build_post(p["node"], fonte)
+        if not post:
+            print(f"[{ch}] #{p['id']} {motivo}, salto.")
+            continue
+        key = offer_key(post["link"])
+        if key and key in state["pubblicati"]:
+            print(f"[{ch}] #{p['id']} già pubblicato di recente ({key}), salto.")
+            continue
+        try:
+            publish(post)
+            n += 1
+            if key:
+                state["pubblicati"][key] = int(now.timestamp())
+            print(f"[{ch}] #{p['id']} pubblicato.")
+        except Exception as e:  # un post difettoso non blocca gli altri
+            print(f"[{ch}] #{p['id']} errore: {e}")
+    return n
+
 
 def main():
     if not BOT_TOKEN and not DRY_RUN:
         sys.exit("Manca BOT_TOKEN (va inserito nei Secrets di GitHub).")
     state = load_state()
-    posts = fetch_posts()
-    if not posts:
-        print("Nessun post letto dal canale sorgente.")
-        return
-    last = state.get("ultimo_post")
-    if last is None:
-        # primo avvio: segno il punto di partenza senza pubblicare l'arretrato
-        state["ultimo_post"] = posts[-1]["id"]
-        save_state(state)
-        print(f"Primo avvio: parto dal post {posts[-1]['id']}, pubblico solo i nuovi.")
-        return
-
     now = datetime.now(timezone.utc)
-    pubblicati = 0
-    for p in posts:
-        if p["id"] <= last:
-            continue
-        state["ultimo_post"] = p["id"]
-        if p["when"] and (now - p["when"]).total_seconds() > MAX_AGE_MIN * 60:
-            print(f"#{p['id']} troppo vecchio, salto.")
-            continue
-        post = build_post(p["node"])
-        if not post:
-            print(f"#{p['id']} non Amazon o escluso, salto.")
-            continue
-        try:
-            publish(post)
-            pubblicati += 1
-            print(f"#{p['id']} pubblicato.")
-        except Exception as e:  # un post difettoso non blocca gli altri
-            print(f"#{p['id']} errore: {e}")
+    limite = now.timestamp() - NO_DUP_DAYS * 86400
+    state["pubblicati"] = {k: v for k, v in state["pubblicati"].items() if v >= limite}
+    pausa = in_pausa(now)
+    totale = sum(run_fonte(f, state, now, pausa) for f in FONTI)
     save_state(state)
-    print(f"Fatto. Pubblicati: {pubblicati}.")
+    print(f"Fatto. Pubblicati: {totale}." + (" (pausa notturna)" if pausa else ""))
 
 
 if __name__ == "__main__":
