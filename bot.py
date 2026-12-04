@@ -207,15 +207,19 @@ def to_tg_html(node, links, source):
             if new:
                 links.append(new)
                 shown = "Vedi su Amazon" if text.strip().startswith("http") else html.escape(text, quote=False)
-                out.append(f'<a href="{html.escape(new)}">{shown}</a>')
+                out.append(f'<a href="{_href(new)}">{shown}</a>')
             else:
-                out.append(f'<a href="{html.escape(href)}">{to_tg_html(ch, links, source)}</a>')
+                out.append(f'<a href="{_href(href)}">{to_tg_html(ch, links, source)}</a>')
         elif name in KEEP:
             inner = to_tg_html(ch, links, source)
             out.append(f"<{KEEP[name]}>{inner}</{KEEP[name]}>" if inner.strip() else inner)
         else:
             out.append(to_tg_html(ch, links, source))
     return "".join(out)
+
+
+def _href(url):
+    return template._href(url)
 
 
 def plain_lines(body):

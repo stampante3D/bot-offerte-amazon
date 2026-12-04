@@ -48,6 +48,11 @@ MARCHI = ["sony", "canon", "nikon", "fujifilm", "panasonic", "lumix", "olympus",
           "hollyland", "elgato", "aputure", "tilta", "leica", "ricoh"]
 
 
+def _href(url):
+    """Telegram non decodifica le entità negli href: lascio & così com'è, proteggo solo le virgolette."""
+    return url.replace('"', "%22").replace("<", "%3C").replace(">", "%3E")
+
+
 def _to_float(p):
     p = p.replace(" ", "").replace(".", "").replace(",", ".")
     try:
@@ -203,7 +208,7 @@ def componi(plain, cfg, link=None):
         righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"]) + "!"))
 
     if link:
-        righe += ["", f'🔎 <a href="{html.escape(link)}">{html.escape(link)}</a>']
+        righe += ["", f'🔎 <a href="{_href(link)}">{html.escape(link)}</a>']
     if d["venditore"]:
         icona = "🛡️" if "Garanzia" in d["venditore"] else "🚚"
         righe += ["", f"{icona} " + html.escape(d["venditore"])]
@@ -251,5 +256,5 @@ def componi_manuale(nota, link):
             righe.append(f"💰 A soli <b>{_fmt(d['prezzo'])}</b>")
     if d.get("coupon"):
         righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"]) + "!"))
-    righe += ["", f'🔎 <a href="{html.escape(link)}">{html.escape(link)}</a>']
+    righe += ["", f'🔎 <a href="{_href(link)}">{html.escape(link)}</a>']
     return "\n".join(righe)
