@@ -2,7 +2,7 @@ name: Pubblica offerte
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # ogni 10 minuti
+    - cron: "17 * * * *"      # rete di sicurezza: riavvia il ciclo se si è fermato
   workflow_dispatch:          # pulsante "Run workflow" per avviarlo a mano
     inputs:
       prova:
@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: offerte
@@ -20,7 +21,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -30,18 +31,35 @@ jobs:
 
       - run: pip install requests beautifulsoup4 pillow
 
-      - name: Controlla e pubblica
+      - name: Ciclo - controlla e pubblica ogni 5 minuti
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           PROVA: ${{ github.event.inputs.prova || '0' }}
-        run: python bot.py
-
-      - name: Salva ultimo post gestito
         run: |
-          if [ -n "$(git status --porcelain state.json)" ]; then
-            git config user.name "bot-offerte"
-            git config user.email "bot-offerte@users.noreply.github.com"
-            git add state.json
-            git commit -m "aggiorna stato"
-            git push
+          git config user.name "bot-offerte"
+          git config user.email "bot-offerte@users.noreply.github.com"
+          salva() {
+            if [ -n "$(git status --porcelain state.json)" ]; then
+              git add state.json
+              git commit -q -m "aggiorna stato"
+              git pull -q --rebase -X theirs || true
+              git push -q || true
+            fi
+          }
+          if [ "$PROVA" != "0" ]; then
+            python bot.py
+            exit 0
           fi
+          FINE=$((SECONDS + 50*60))
+          while true; do
+            python bot.py || echo "giro con errori, continuo"
+            salva
+            if [ $SECONDS -ge $FINE ]; then break; fi
+            sleep 300
+          done
+
+      - name: Riavvia il ciclo
+        if: ${{ always() && (github.event.inputs.prova || '0') == '0' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run offerte.yml --ref main
