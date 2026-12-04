@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 import template
+import grafica
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -249,9 +250,16 @@ def build_post(msg, fonte):
     if fonte.get("solo_offerte_amazon", True) and not links:
         return None, "non Amazon"
     if CONFIG.get("usa_template", True):
-        nuovo = template.componi(plain_lines(body), CONFIG, links[0] if links else None)
+        pl = plain_lines(body)
+        nuovo = template.componi(pl, CONFIG, links[0] if links else None)
         if nuovo:
-            return {"text": nuovo, "image": find_image(msg), "link": links[0] if links else None}, None
+            d = template.estrai(pl)
+            cur = template._to_float(d["prezzo"] or "")
+            old = template._to_float(d["vecchio"] or "") if d["vecchio"] else None
+            return {"text": nuovo, "image": find_image(msg), "link": links[0] if links else None,
+                    "copri": bool(fonte.get("copri_grafica")),
+                    "prezzo": template._fmt(d["prezzo"]) if d["prezzo"] else None,
+                    "vecchio": template._fmt(d["vecchio"]) if old and cur and old > cur else None}, None
         print(f"[{source}] formato non riconosciuto, uso il testo originale.")
     for old, new in REPLACE_TEXT.items():
         text = text.replace(old, new)
@@ -295,6 +303,12 @@ def publish(post):
         data, ctype = (None, None) if DRY_RUN else scarica_immagine(post["image"])
         if DRY_RUN:
             print("[DRY] sendPhoto", post["image"]); print(post["text"]); return
+        if data and post.get("copri"):
+            try:
+                data = grafica.copri(data, post.get("prezzo"), post.get("vecchio"))
+                ctype = "image/jpeg"
+            except Exception as e:
+                print("grafica non applicata:", e)
         if data:
             form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML"}
             if markup:
