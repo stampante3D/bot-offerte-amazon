@@ -249,7 +249,7 @@ def build_post(msg, fonte):
     if fonte.get("solo_offerte_amazon", True) and not links:
         return None, "non Amazon"
     if CONFIG.get("usa_template", True):
-        nuovo = template.componi(plain_lines(body), CONFIG)
+        nuovo = template.componi(plain_lines(body), CONFIG, links[0] if links else None)
         if nuovo:
             return {"text": nuovo, "image": find_image(msg), "link": links[0] if links else None}, None
         print(f"[{source}] formato non riconosciuto, uso il testo originale.")

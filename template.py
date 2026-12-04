@@ -80,7 +80,7 @@ def _clean_title(t, max_len):
     t = re.sub(r"[\s\-–|:,]+$", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     # titoli Amazon "Nome - descrizione, specifiche…": tengo il nome se basta
-    if len(t) > 55:
+    if len(t) > 200:
         m = re.match(r"(.{18,}?)\s+[-–|]\s+", t) or re.match(r"(.{25,}?),\s", t)
         if m:
             t = m.group(1).strip()
@@ -106,7 +106,7 @@ def estrai(plain):
         letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", l)
         if letters and letters.isupper() and SHOUT.search(l) and not PRICE_RE.search(l):
             continue  # intestazioni urlate tipo "PREZZO ASSURDO!!!"
-        t = _clean_title(l, 75)
+        t = _clean_title(l, 130)
         if len(re.sub(r"[^A-Za-zÀ-ÿ]", "", t)) >= 4 and not t.lower().startswith(("http", "solo ", "a soli")):
             dati["titolo"] = t
             break
@@ -164,8 +164,8 @@ def hashtags(titolo):
     return " ".join(tags)
 
 
-def componi(plain, cfg):
-    """Restituisce il testo HTML del post nel template, oppure None se non riconosciuto."""
+def componi(plain, cfg, link=None):
+    """Testo HTML del post nello stile del canale, oppure None se non riconosciuto."""
     d = estrai(plain)
     if not d["titolo"] or not d["prezzo"]:
         return None
@@ -174,34 +174,37 @@ def componi(plain, cfg):
     if old is not None and (cur is None or old <= cur):
         old = None
 
+    righe = []
     if d["usato"]:
-        badge = "♻️ <b>USATO</b>" + (f" · {html.escape(d['condizione'])}" if d["condizione"] else "")
+        righe += ["♻️ <b><i>OFFERTA USATO GARANTITO AMAZON</i></b> ♻️",
+                  "🏷️ <b>OFFERTA WAREHOUSE</b>"]
     elif d["lampo"]:
-        badge = "⚡ <b>OFFERTA LAMPO</b>"
+        righe.append("⚡️ <b><i>OFFERTA LAMPO</i></b> ⚡️")
     elif d["minimo"]:
-        badge = "📉 <b>MINIMO STORICO</b>"
+        righe.append("📉 <b><i>MINIMO STORICO</i></b> 📉")
     else:
-        badge = "🔥 <b>OFFERTA</b>"
+        righe.append("🔥 <b><i>OFFERTA DEL GIORNO</i></b> 🔥")
+    righe += ["", f"👀 {html.escape(d['titolo'])}", ""]
 
-    righe = [badge, "", f"<b>{html.escape(d['titolo'])}</b>", ""]
-    prezzo = f"💰 <b>{_fmt(d['prezzo'])}</b>"
+    if d["usato"]:
+        righe.append("🔍 Stato: <b>" + html.escape("Usato - " + d["condizione"] if d["condizione"] else "Usato") + "</b>")
+    elif d["lampo"] and d["minimo"]:
+        righe.append("‼️ Minimo Storico")
+
     if old:
         pct = round((1 - cur / old) * 100)
-        prezzo += f"   <s>{_fmt(d['vecchio'])}</s>" + (" nuovo" if d["usato"] else "")
-        if pct >= 3:
-            prezzo += f"   <b>-{pct}%</b>"
+        prezzo = f"💰 <s>{_fmt(d['vecchio'])}</s> ➜ A soli <b>{_fmt(d['prezzo'])}</b>"
+        if pct >= 1:
+            prezzo += f" <b>(-{pct}%)</b>"
+    else:
+        prezzo = f"💰 A soli <b>{_fmt(d['prezzo'])}</b>"
     righe.append(prezzo)
     if d["coupon"]:
-        righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"])))
+        righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"]) + "!"))
+
+    if link:
+        righe += ["", f'🔎 <a href="{html.escape(link)}">{html.escape(link)}</a>']
     if d["venditore"]:
-        righe.append("📦 " + html.escape(d["venditore"]))
-    tags = hashtags(d["titolo"])
-    if d["usato"]:
-        tags = (tags + " #usato").strip()
-    righe.append("")
-    if tags:
-        righe.append(tags)
-    nota = cfg.get("nota_finale", "Link affiliato")
-    if nota:
-        righe.append(f"<i>{html.escape(nota)}</i>")
+        icona = "🛡️" if "Garanzia" in d["venditore"] else "🚚"
+        righe += ["", f"{icona} " + html.escape(d["venditore"])]
     return "\n".join(righe).strip()
