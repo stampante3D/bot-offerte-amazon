@@ -26,6 +26,7 @@ STATE_FILE = os.path.join(BASE, "state.json")
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
+PROVA = int(os.environ.get("PROVA") or 0)  # >0: pubblica subito le ultime N offerte (test)
 
 DEST = "@" + CONFIG["canale_destinazione"].lstrip("@")
 TAG = CONFIG["tag_affiliato"]
@@ -348,9 +349,36 @@ def run_fonte(fonte, state, now, pausa):
     return n
 
 
+def prova(n):
+    """Pubblica subito le N offerte più recenti (alternando le fonti), senza toccare lo stato."""
+    candidati = []
+    for f in FONTI:
+        ch = f["canale"].lstrip("@")
+        try:
+            posts = list(reversed(fetch_posts(ch)))
+        except Exception as e:
+            print(f"[{ch}] impossibile leggere: {e}")
+            continue
+        validi = []
+        for p in posts:
+            post, motivo = build_post(p["node"], f)
+            if post:
+                validi.append((ch, p["id"], post))
+            if len(validi) >= n:
+                break
+        candidati.append(validi)
+    ordine = [x for gruppo in zip(*[c + [None] * n for c in candidati]) for x in gruppo if x]
+    for ch, pid, post in ordine[:n]:
+        publish(post)
+        print(f"[PROVA] [{ch}] #{pid} pubblicato.")
+
+
 def main():
     if not BOT_TOKEN and not DRY_RUN:
         sys.exit("Manca BOT_TOKEN (va inserito nei Secrets di GitHub).")
+    if PROVA > 0:
+        prova(PROVA)
+        return
     state = load_state()
     now = datetime.now(timezone.utc)
     limite = now.timestamp() - NO_DUP_DAYS * 86400
