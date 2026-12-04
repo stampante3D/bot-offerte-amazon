@@ -15,9 +15,9 @@ SAVING_HINT = re.compile(r"\(\s*-|risparmi|-\s*$", re.I)
 HEADERS = re.compile(
     r"offerta amazon seconda mano|amazon seconda mano|seconda mano|prezzo bomba!*|offerta lampo|"
     r"minimo storico|prezzo al minimo storico|errore di prezzo|super offerta|offertona|"
-    r"top offerta|warehouse|🇨🇳 ?aliexpress", re.I)
+    r"top offerta|warehouse|🇨🇳 ?aliexpress|prezzo top|prezzo pazzo|prezzo assurdo", re.I)
 CUT_TITLE = re.compile(r"💰|📉|🔎|🛒|👉|💶|💸|🏷|€|https?://")
-SKIP_LINE = re.compile(r"venduto|spedit|condizion|link affiliato|acquista|#adv|iscriviti|coupon|codice|"
+SKIP_LINE = re.compile(r"venduto|spedit|condizion|link affiliato|acquista|#adv|#aff|condiviso da|iscriviti|coupon|codice|"
                        r"consegna|garanzia|pezzo unico|disponibil", re.I)
 
 COND = [

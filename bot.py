@@ -468,7 +468,13 @@ def link_manuali(state):
             rispondi(chat["id"], "⚠️ Non trovo un link Amazon in questo messaggio.")
             continue
         nota = re.sub(r"https?://\S+", "", testo)
-        post = {"text": template.componi_manuale(nota, link), "link": link, "image": None}
+        inoltrato = bool(m.get("forward_origin") or m.get("forward_from_chat") or m.get("forward_from"))
+        testo_post = template.componi(testo, CONFIG, link) if inoltrato else None
+        if not testo_post:
+            testo_post = template.componi_manuale(nota, link)
+        post = {"text": testo_post, "link": link, "image": None}
+        if inoltrato:
+            m.pop("photo", None)  # le grafiche degli altri canali no: uso l'anteprima Amazon
         try:
             if m.get("photo"):
                 form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML",
