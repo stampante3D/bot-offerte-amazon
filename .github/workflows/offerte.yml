@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"   # ogni 10 minuti
   workflow_dispatch:          # pulsante "Run workflow" per avviarlo a mano
+    inputs:
+      prova:
+        description: "Prova: pubblica subito le ultime N offerte (0 = giro normale)"
+        required: false
+        default: "0"
 
 permissions:
   contents: write
@@ -28,6 +33,7 @@ jobs:
       - name: Controlla e pubblica
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          PROVA: ${{ github.event.inputs.prova || '0' }}
         run: python bot.py
 
       - name: Salva ultimo post gestito
