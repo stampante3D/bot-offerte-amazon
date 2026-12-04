@@ -48,7 +48,7 @@ FONTI = CONFIG.get("fonti") or [{
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
 ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d|o/ASIN|gp/offer-listing)/([A-Z0-9]{10})", re.I)
-AMAZON_HOSTS = ("amazon.", "amzn.to", "amzn.eu", "a.co")
+AMAZON_HOSTS = ("amazon.", "amzn.to", "amzn.eu", "a.co", "link.amazon")
 # parametri da conservare: indicano l'offerta usato/Seconda Mano o il venditore
 KEEP_PARAMS = ("m", "smid", "condition", "aod")
 # negozi/servizi che non portano mai ad Amazon: non li seguo
@@ -268,6 +268,53 @@ def build_post(msg, fonte):
                 **template.dati_grafica(plain_lines(body))), None
 
 
+def build_lista(msg, fonte):
+    """Post con un elenco di offerte (una per riga •): restituisce un post per ogni voce."""
+    body = msg.select_one(".tgme_widget_message_text")
+    if not body:
+        return []
+    b = BeautifulSoup(str(body), "html.parser")
+    links = []
+    for a in b.find_all("a"):
+        new = convert_amazon(a.get("href", ""))
+        if new:
+            a.replace_with(f" ⟦{len(links)}⟧ ")
+            links.append(new)
+        else:
+            a.replace_with(a.get_text())
+    if len(links) < 2:
+        return []
+    for br in b.find_all("br"):
+        br.replace_with("\n")
+    testo = b.get_text()
+    voci = re.split(r"\n\s*[•·▪️\-]\s+", "\n" + testo)[1:]
+    incluse = fonte.get("parole_incluse") or []
+    if isinstance(incluse, str):
+        incluse = CONFIG.get("liste_parole", {}).get(incluse, [])
+    posts = []
+    for v in voci:
+        m = re.search(r"⟦(\d+)⟧", v)
+        if not m:
+            continue
+        link = links[int(m.group(1))]
+        v = re.sub(r"⟦\d+⟧", "", v).strip()
+        low = v.lower()
+        if incluse and not words_match(low, incluse):
+            continue
+        if words_match(low, fonte.get("parole_da_escludere") or []):
+            continue
+        righe = [l.strip() for l in v.split("\n") if l.strip()]
+        titolo = re.sub(r"^[^\wÀ-ÿ]+", "", righe[0]).rstrip(":").strip() if righe else ""
+        resto = " ".join(righe[1:]).replace("(", " ").replace(")", " ")
+        nota = titolo + "\n" + resto + ("\nminimo" if "più basso" in low or "minimo" in low else "")
+        testo_post = template.componi_manuale(nota, link)
+        posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True},
+                          **template.dati_grafica(nota)))
+        if len(posts) >= int(fonte.get("max_offerte_da_lista", 4)):
+            break
+    return posts
+
+
 # ---------- pubblicazione ----------
 
 def tg(method, payload):
@@ -330,6 +377,9 @@ def publish(post):
     if post["image"]:
         payload["link_preview_options"] = {"url": post["image"], "prefer_large_media": True,
                                            "show_above_text": True}
+    elif post.get("anteprima_link") and post.get("link"):
+        payload["link_preview_options"] = {"url": post["link"], "prefer_large_media": True,
+                                           "show_above_text": True}
     else:
         payload["link_preview_options"] = {"is_disabled": True}
     if DRY_RUN:
@@ -385,22 +435,28 @@ def run_fonte(fonte, state, now, pausa):
         if p["when"] and (now - p["when"]).total_seconds() > MAX_AGE_MIN * 60:
             print(f"[{ch}] #{p['id']} troppo vecchio, salto.")
             continue
-        post, motivo = build_post(p["node"], fonte)
-        if not post:
-            print(f"[{ch}] #{p['id']} {motivo}, salto.")
-            continue
-        key = offer_key(post["link"])
-        if key and key in state["pubblicati"]:
-            print(f"[{ch}] #{p['id']} già pubblicato di recente ({key}), salto.")
-            continue
-        try:
-            publish(post)
-            n += 1
-            if key:
-                state["pubblicati"][key] = int(now.timestamp())
-            print(f"[{ch}] #{p['id']} pubblicato.")
-        except Exception as e:  # un post difettoso non blocca gli altri
-            print(f"[{ch}] #{p['id']} errore: {e}")
+        lista = build_lista(p["node"], fonte) if fonte.get("elenchi") else []
+        if lista:
+            posts = lista
+        else:
+            post, motivo = build_post(p["node"], fonte)
+            if not post:
+                print(f"[{ch}] #{p['id']} {motivo}, salto.")
+                continue
+            posts = [post]
+        for post in posts:
+            key = offer_key(post["link"])
+            if key and key in state["pubblicati"]:
+                print(f"[{ch}] #{p['id']} già pubblicato di recente ({key}), salto.")
+                continue
+            try:
+                publish(post)
+                n += 1
+                if key:
+                    state["pubblicati"][key] = int(now.timestamp())
+                print(f"[{ch}] #{p['id']} pubblicato.")
+            except Exception as e:  # un post difettoso non blocca gli altri
+                print(f"[{ch}] #{p['id']} errore: {e}")
     return n
 
 

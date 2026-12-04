@@ -38,6 +38,14 @@
         "custodia per telefono",
         "pellicola"
       ]
+    },
+    {
+      "canale": "videonauting",
+      "solo_offerte_amazon": true,
+      "elenchi": true,
+      "max_offerte_da_lista": 4,
+      "parole_incluse": [],
+      "parole_da_escludere": []
     }
   ],
   "liste_parole": {
