@@ -83,6 +83,7 @@ def _clean_title(t, max_len):
     t = HEADERS.sub(" ", t)
     t = CUT_TITLE.split(t)[0]
     t = re.sub(r"^[^\wÀ-ÿ]+", "", t)          # emoji/simboli iniziali
+    t = re.sub(r"^\d{1,2}\s?%[^\wÀ-ÿ]*", "", t)  # sconto in testa ("-43%‼️ Nome")
     t = re.sub(r"[\s\-–|:,]+$", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     # titoli Amazon "Nome - descrizione, specifiche…": tengo il nome se basta

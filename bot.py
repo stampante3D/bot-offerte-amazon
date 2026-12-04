@@ -271,6 +271,9 @@ def build_post(msg, fonte):
 def voci_lista(testo, links, fonte, massimo):
     """testo con i link sostituiti da ⟦n⟧: un post per ogni voce dell'elenco (righe con •)."""
     voci = re.split(r"\n\s*[•·▪️\-]\s+", "\n" + testo)[1:]
+    a_blocchi = not any("⟦" in v for v in voci)
+    if a_blocchi:  # elenchi senza puntini: un blocco (separato da riga vuota) per offerta
+        voci = [v for v in re.split(r"\n\s*\n", testo) if len(re.findall(r"⟦\d+⟧", v)) == 1]
     incluse = fonte.get("parole_incluse") or []
     if isinstance(incluse, str):
         incluse = CONFIG.get("liste_parole", {}).get(incluse, [])
@@ -286,6 +289,14 @@ def voci_lista(testo, links, fonte, massimo):
             continue
         if words_match(low, fonte.get("parole_da_escludere") or []):
             continue
+        if a_blocchi:
+            testo_post = template.componi(v, CONFIG, link)
+            if testo_post:
+                posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True},
+                                  **template.dati_grafica(v)))
+                if len(posts) >= massimo:
+                    break
+                continue
         righe = [l.strip() for l in v.split("\n") if l.strip()]
         titolo = re.sub(r"^[^\wÀ-ÿ]+", "", righe[0]).rstrip(":").strip() if righe else ""
         resto = " ".join(righe[1:]).replace("(", " ").replace(")", " ")
@@ -296,6 +307,14 @@ def voci_lista(testo, links, fonte, massimo):
         if len(posts) >= massimo:
             break
     return posts
+
+
+def n_link_amazon(msg):
+    body = msg.select_one(".tgme_widget_message_text")
+    if not body:
+        return 0
+    return len({a.get("href") for a in body.find_all("a")
+                if is_amazon(a.get("href", "")) or "amzlink" in a.get("href", "")})
 
 
 def build_lista(msg, fonte):
@@ -457,9 +476,12 @@ def run_fonte(fonte, state, now, pausa):
         if p["when"] and (now - p["when"]).total_seconds() > MAX_AGE_MIN * 60:
             print(f"[{ch}] #{p['id']} troppo vecchio, salto.")
             continue
-        lista = build_lista(p["node"], fonte) if fonte.get("elenchi") else []
+        lista = build_lista(p["node"], fonte) if fonte.get("elenchi", True) else []
         if lista:
             posts = lista
+        elif n_link_amazon(p["node"]) >= 3:
+            print(f"[{ch}] #{p['id']} elenco senza offerte valide, salto.")
+            continue
         else:
             post, motivo = build_post(p["node"], fonte)
             if not post:
