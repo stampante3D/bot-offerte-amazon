@@ -1,0 +1,41 @@
+name: Pubblica offerte
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # ogni 10 minuti
+  workflow_dispatch:          # pulsante "Run workflow" per avviarlo a mano
+
+permissions:
+  contents: write
+
+concurrency:
+  group: offerte
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests beautifulsoup4
+
+      - name: Controlla e pubblica
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: python bot.py
+
+      - name: Salva ultimo post gestito
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "bot-offerte"
+            git config user.email "bot-offerte@users.noreply.github.com"
+            git add state.json
+            git commit -m "aggiorna stato"
+            git push
+          fi

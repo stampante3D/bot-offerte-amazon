@@ -1,0 +1,10 @@
+{
+  "canale_sorgente": "occasionifotografiche_tech",
+  "canale_destinazione": "amazon_fotografia",
+  "tag_affiliato": "iliuks-21",
+  "solo_offerte_amazon": true,
+  "max_minuti_vecchiaia_post": 60,
+  "testo_pulsante": "🛒 Vai all'offerta",
+  "parole_da_escludere": [],
+  "sostituzioni_testo": {}
+}
