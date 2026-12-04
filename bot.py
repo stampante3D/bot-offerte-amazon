@@ -445,6 +445,8 @@ def run_fonte(fonte, state, now, pausa):
                 continue
             posts = [post]
         for post in posts:
+            if not post.get("image"):
+                post["anteprima_link"] = True  # senza foto: anteprima del prodotto Amazon
             key = offer_key(post["link"])
             if key and key in state["pubblicati"]:
                 print(f"[{ch}] #{p['id']} già pubblicato di recente ({key}), salto.")

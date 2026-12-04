@@ -46,6 +46,20 @@
       "max_offerte_da_lista": 4,
       "parole_incluse": [],
       "parole_da_escludere": []
+    },
+    {
+      "canale": "lvdumv_offerte",
+      "solo_offerte_amazon": true,
+      "parole_incluse": "tech",
+      "parole_da_escludere": [
+        "cover",
+        "custodia per telefono",
+        "pellicola",
+        "ps5",
+        "xbox",
+        "playstation",
+        "nintendo"
+      ]
     }
   ],
   "liste_parole": {
