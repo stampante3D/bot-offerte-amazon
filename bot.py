@@ -608,6 +608,12 @@ def link_manuali(state):
             print("Messaggio da utente non autorizzato, ignorato.")
             continue
         testo = m.get("text") or m.get("caption") or ""
+        print("[manuale] ricevuto:", json.dumps({
+            "inoltrato_da": ((m.get("forward_origin") or {}).get("chat") or {}).get("username")
+                            or (m.get("forward_origin") or {}).get("type"),
+            "foto": bool(m.get("photo")), "anteprima": (m.get("link_preview_options") or {}).get("url"),
+            "entita": [e.get("type") for e in (m.get("entities") or []) + (m.get("caption_entities") or [])],
+            "testo": testo[:400]}, ensure_ascii=False))
         if testo.strip().startswith("/start"):
             rispondi(chat["id"], "👋 Ciao! Mandami un link Amazon (anche dall'app) e lo pubblico su "
                      f"{DEST}.\nPuoi aggiungere una frase e i prezzi, es: <i>Obiettivo top 189€ invece di 279€</i>.\n"
