@@ -268,25 +268,8 @@ def build_post(msg, fonte):
                 **template.dati_grafica(plain_lines(body))), None
 
 
-def build_lista(msg, fonte):
-    """Post con un elenco di offerte (una per riga •): restituisce un post per ogni voce."""
-    body = msg.select_one(".tgme_widget_message_text")
-    if not body:
-        return []
-    b = BeautifulSoup(str(body), "html.parser")
-    links = []
-    for a in b.find_all("a"):
-        new = convert_amazon(a.get("href", ""))
-        if new:
-            a.replace_with(f" ⟦{len(links)}⟧ ")
-            links.append(new)
-        else:
-            a.replace_with(a.get_text())
-    if len(links) < 2:
-        return []
-    for br in b.find_all("br"):
-        br.replace_with("\n")
-    testo = b.get_text()
+def voci_lista(testo, links, fonte, massimo):
+    """testo con i link sostituiti da ⟦n⟧: un post per ogni voce dell'elenco (righe con •)."""
     voci = re.split(r"\n\s*[•·▪️\-]\s+", "\n" + testo)[1:]
     incluse = fonte.get("parole_incluse") or []
     if isinstance(incluse, str):
@@ -306,13 +289,52 @@ def build_lista(msg, fonte):
         righe = [l.strip() for l in v.split("\n") if l.strip()]
         titolo = re.sub(r"^[^\wÀ-ÿ]+", "", righe[0]).rstrip(":").strip() if righe else ""
         resto = " ".join(righe[1:]).replace("(", " ").replace(")", " ")
-        nota = titolo + "\n" + resto + ("\nminimo" if "più basso" in low or "minimo" in low else "")
+        nota = titolo + "\n" + resto + ("\nminimo storico" if "più basso" in low or "minimo" in low else "")
         testo_post = template.componi_manuale(nota, link)
         posts.append(dict({"text": testo_post, "image": None, "link": link, "anteprima_link": True},
                           **template.dati_grafica(nota)))
-        if len(posts) >= int(fonte.get("max_offerte_da_lista", 4)):
+        if len(posts) >= massimo:
             break
     return posts
+
+
+def build_lista(msg, fonte):
+    """Post con un elenco di offerte (una per riga •): restituisce un post per ogni voce."""
+    body = msg.select_one(".tgme_widget_message_text")
+    if not body:
+        return []
+    b = BeautifulSoup(str(body), "html.parser")
+    links = []
+    for a in b.find_all("a"):
+        new = convert_amazon(a.get("href", ""))
+        if new:
+            a.replace_with(f" ⟦{len(links)}⟧ ")
+            links.append(new)
+        else:
+            a.replace_with(a.get_text())
+    if len(links) < 2:
+        return []
+    for br in b.find_all("br"):
+        br.replace_with("\n")
+    return voci_lista(b.get_text(), links, fonte, int(fonte.get("max_offerte_da_lista", 4)))
+
+
+def lista_da_messaggio(testo, urls_extra=()):
+    """Messaggio inoltrato al bot con un elenco di offerte: un post per voce (max 10)."""
+    if not re.search(r"\n\s*[•·▪️\-]\s+", "\n" + testo):
+        return []
+    links = []
+
+    def sost(m):
+        new = convert_amazon(m.group(0).rstrip(").,;!"))
+        if not new:
+            return m.group(0)
+        links.append(new)
+        return f" ⟦{len(links) - 1}⟧ "
+    t = re.sub(r"https?://\S+", sost, testo)
+    if len(links) < 2:
+        return []
+    return voci_lista(t, links, {}, 10)
 
 
 # ---------- pubblicazione ----------
@@ -547,6 +569,23 @@ def link_manuali(state):
                 break
         if not link:
             rispondi(chat["id"], "⚠️ Non trovo un link Amazon in questo messaggio.")
+            continue
+        inoltrato = bool(m.get("forward_origin") or m.get("forward_from_chat") or m.get("forward_from"))
+        voci = lista_da_messaggio(testo)
+        if voci:
+            ok = 0
+            for post in voci:
+                key = offer_key(post["link"])
+                try:
+                    publish(post)
+                    ok += 1
+                    if key:
+                        state["pubblicati"][key] = int(datetime.now(timezone.utc).timestamp())
+                except Exception as e:
+                    print("[manuale] errore voce elenco:", e)
+            n += ok
+            rispondi(chat["id"], f"✅ Elenco diviso: pubblicate {ok} offerte su {DEST}")
+            print(f"[manuale] elenco: {ok} offerte pubblicate.")
             continue
         nota = re.sub(r"https?://\S+", "", testo)
         inoltrato = bool(m.get("forward_origin") or m.get("forward_from_chat") or m.get("forward_from"))

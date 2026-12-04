@@ -13,7 +13,7 @@ PRICE_RE = re.compile(r"(?:€\s?" + PRICE + r"|" + PRICE + r"\s?€)")
 OLD_HINT = re.compile(r"invece di|anzich[eé]|nuovo a|prima|listino|era a|prezzo pieno|consigliato", re.I)
 SAVING_HINT = re.compile(r"\(\s*-|risparmi|-\s*$", re.I)
 HEADERS = re.compile(
-    r"offerta amazon seconda mano|amazon seconda mano|seconda mano|prezzo bomba!*|offerta lampo|"
+    r"occasione amazon seconda mano|offerta amazon seconda mano|amazon seconda mano|occasione|seconda mano|prezzo bomba!*|offerta lampo|"
     r"minimo storico|prezzo al minimo storico|errore di prezzo|super offerta|offertona|"
     r"top offerta|warehouse|🇨🇳 ?aliexpress|prezzo top|prezzo pazzo|prezzo assurdo", re.I)
 CUT_TITLE = re.compile(r"💰|📉|🔎|🛒|👉|💶|💸|🏷|€|https?://")
@@ -28,7 +28,7 @@ COND = [
     (r"ricondizionat", "Ricondizionato"),
 ]
 SHOUT = re.compile(r"prezzo|offerta|affare|sconto|imperdibile|assurdo|bomba|pazzesco|errore|top|wow|"
-                   r"black friday|cyber monday|check-?out|extra", re.I)
+                   r"black friday|cyber monday|check-?out|extra|occasion|seconda mano", re.I)
 
 CATEGORIE = [
     ("obiettivi", r"obiettiv|\blens\b|\bmm f/?\d|teleobiettivo|grandangolo"),
