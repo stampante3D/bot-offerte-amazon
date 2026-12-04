@@ -52,6 +52,7 @@ jobs:
           fi
           FINE=$((SECONDS + 50*60))
           while true; do
+            git pull -q --rebase -X theirs || true   # usa subito le modifiche al codice
             python bot.py || echo "giro con errori, continuo"
             salva
             if [ $SECONDS -ge $FINE ]; then break; fi
