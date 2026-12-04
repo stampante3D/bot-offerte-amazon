@@ -257,19 +257,15 @@ def build_post(msg, fonte):
         pl = plain_lines(body)
         nuovo = template.componi(pl, CONFIG, links[0] if links else None)
         if nuovo:
-            d = template.estrai(pl)
-            cur = template._to_float(d["prezzo"] or "")
-            old = template._to_float(d["vecchio"] or "") if d["vecchio"] else None
-            return {"text": nuovo, "image": find_image(msg), "link": links[0] if links else None,
-                    "copri": bool(fonte.get("copri_grafica")),
-                    "prezzo": template._fmt(d["prezzo"]) if d["prezzo"] else None,
-                    "vecchio": template._fmt(d["vecchio"]) if old and cur and old > cur else None}, None
+            return dict({"text": nuovo, "image": find_image(msg), "link": links[0] if links else None},
+                        **template.dati_grafica(pl)), None
         print(f"[{source}] formato non riconosciuto, uso il testo originale.")
     for old, new in REPLACE_TEXT.items():
         text = text.replace(old, new)
     text = re.sub(r"(?i)@?" + re.escape(source) + r"\b", DEST, text)
     text = re.sub(r"\n{3,}", "\n\n", text)
-    return {"text": text, "image": find_image(msg), "link": links[0] if links else None}, None
+    return dict({"text": text, "image": find_image(msg), "link": links[0] if links else None},
+                **template.dati_grafica(plain_lines(body))), None
 
 
 # ---------- pubblicazione ----------
@@ -307,9 +303,10 @@ def publish(post):
         data, ctype = (None, None) if DRY_RUN else scarica_immagine(post["image"])
         if DRY_RUN:
             print("[DRY] sendPhoto", post["image"]); print(post["text"]); return
-        if data and post.get("copri"):
+        if data and CONFIG.get("grafica_canale", True):
             try:
-                data = grafica.copri(data, post.get("prezzo"), post.get("vecchio"))
+                data = grafica.applica(data, post.get("prezzo"), post.get("vecchio"),
+                                       post.get("etichetta") or "OFFERTA DEL GIORNO")
                 ctype = "image/jpeg"
             except Exception as e:
                 print("grafica non applicata:", e)
@@ -426,6 +423,32 @@ def rispondi(chat_id, testo):
         print("Risposta non inviata:", e)
 
 
+def scarica_foto_telegram(file_id):
+    try:
+        r = tg("getFile", {"file_id": file_id})
+        path = r["result"]["file_path"]
+        f = requests.get(f"https://api.telegram.org/file/bot{BOT_TOKEN}/{path}", timeout=20)
+        return f.content if f.status_code == 200 else None
+    except Exception as e:
+        print("foto non scaricata:", e)
+        return None
+
+
+def invia_foto(post, data):
+    if CONFIG.get("grafica_canale", True):
+        try:
+            data = grafica.applica(data, post.get("prezzo"), post.get("vecchio"), post.get("etichetta"))
+        except Exception as e:
+            print("grafica non applicata:", e)
+    form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML"}
+    if post.get("link") and BUTTON_TEXT:
+        form["reply_markup"] = json.dumps({"inline_keyboard": [[{"text": BUTTON_TEXT, "url": post["link"]}]]})
+    r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto", data=form,
+                      files={"photo": ("offerta.jpg", data, "image/jpeg")}, timeout=30).json()
+    if not r.get("ok"):
+        raise RuntimeError("sendPhoto: " + str(r.get("description")))
+
+
 def link_manuali(state):
     """Legge i messaggi privati al bot: chi è admin del canale può far pubblicare un link Amazon."""
     try:
@@ -472,16 +495,12 @@ def link_manuali(state):
         testo_post = template.componi(testo, CONFIG, link) if inoltrato else None
         if not testo_post:
             testo_post = template.componi_manuale(nota, link)
-        post = {"text": testo_post, "link": link, "image": None}
-        if inoltrato:
-            m.pop("photo", None)  # le grafiche degli altri canali no: uso l'anteprima Amazon
+        post = dict({"text": testo_post, "link": link, "image": None}, **template.dati_grafica(testo))
         try:
-            if m.get("photo"):
-                form = {"chat_id": DEST, "caption": post["text"], "parse_mode": "HTML",
-                        "photo": m["photo"][-1]["file_id"]}
-                if BUTTON_TEXT:
-                    form["reply_markup"] = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": link}]]}
-                tg("sendPhoto", form)
+            data = scarica_foto_telegram(m["photo"][-1]["file_id"]) if m.get("photo") else None
+            if data:
+                post["image"] = "telegram"
+                invia_foto(post, data)
             else:
                 payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML",
                            "link_preview_options": {"url": link, "prefer_large_media": True,

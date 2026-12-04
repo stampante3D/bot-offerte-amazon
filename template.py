@@ -260,3 +260,28 @@ def componi_manuale(nota, link):
         righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"]) + "!"))
     righe += ["", f'🔎 <a href="{_href(link)}">{html.escape(link)}</a>']
     return "\n".join(righe)
+
+
+def etichetta(d):
+    if d.get("usato"):
+        return "USATO GARANTITO AMAZON"
+    if d.get("lampo"):
+        return "OFFERTA LAMPO"
+    if d.get("minimo"):
+        return "MINIMO STORICO"
+    return "OFFERTA DEL GIORNO"
+
+
+def dati_grafica(testo):
+    """Prezzo, prezzo vecchio (solo se più alto) ed etichetta per la grafica."""
+    d = estrai(testo or "")
+    if not d["prezzo"]:
+        low = (testo or "").lower()
+        d["usato"] = bool(re.search(r"usato|seconda mano|warehouse|ricondizionat", low))
+        d["lampo"] = "lampo" in low
+        d["minimo"] = "minimo" in low
+    cur = _to_float(d["prezzo"]) if d["prezzo"] else None
+    old = _to_float(d["vecchio"]) if d["vecchio"] else None
+    return {"prezzo": _fmt(d["prezzo"]) if cur else None,
+            "vecchio": _fmt(d["vecchio"]) if (cur and old and old > cur) else None,
+            "etichetta": etichetta(d)}
