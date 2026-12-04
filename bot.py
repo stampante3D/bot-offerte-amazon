@@ -572,6 +572,19 @@ def invia_foto(post, data):
         raise RuntimeError("sendPhoto: " + str(r.get("description")))
 
 
+def immagini_anteprima(m):
+    """Link a immagini nel messaggio: anteprima scelta dalla fonte o link nascosti non Amazon."""
+    urls = []
+    lp = (m.get("link_preview_options") or {}).get("url")
+    if lp:
+        urls.append(lp)
+    for ent in (m.get("entities") or []) + (m.get("caption_entities") or []):
+        if ent.get("type") == "text_link":
+            urls.append(ent["url"])
+    return [u for u in urls if u and not is_amazon(u) and "t.me" not in u
+            and (re.search(r"\.(jpe?g|png|webp)(\?|$)", u, re.I) or "img" in u)]
+
+
 def link_manuali(state):
     """Legge i messaggi privati al bot: chi è admin del canale può far pubblicare un link Amazon."""
     try:
@@ -640,11 +653,18 @@ def link_manuali(state):
                     **template.dati_grafica(testo))
         try:
             data = scarica_foto_telegram(m["photo"][-1]["file_id"]) if m.get("photo") else None
+            if not data:  # foto dell'anteprima del post inoltrato (es. Occasioni Fotografiche)
+                for img_url in immagini_anteprima(m):
+                    data, _ = scarica_immagine(img_url)
+                    if data:
+                        break
             if data:
                 post["image"] = "telegram"
                 invia_foto(post, data)
             else:
-                publish(post)  # card grafica se ci sono nome e prezzo, altrimenti anteprima Amazon
+                # senza foto: un link singolo esce con l'anteprima Amazon (foto del prodotto)
+                post.pop("scheda_titolo", None)
+                publish(post)
             key = offer_key(link)
             if key:
                 state["pubblicati"][key] = int(datetime.now(timezone.utc).timestamp())
