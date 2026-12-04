@@ -2,7 +2,9 @@
   "canale_destinazione": "amazon_fotografia",
   "tag_affiliato": "iliuks-21",
   "max_minuti_vecchiaia_post": 60,
-  "testo_pulsante": "🛒 Vai all'offerta",
+  "testo_pulsante": "🛒 Vedi su Amazon",
+  "usa_template": true,
+  "nota_finale": "Link affiliato",
   "giorni_anti_doppioni": 3,
   "pausa_notturna": {
     "dalle": 23,

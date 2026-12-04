@@ -17,6 +17,7 @@ from urllib.parse import urlparse, urlencode, parse_qsl, urlunparse
 from zoneinfo import ZoneInfo
 
 import requests
+import template
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -197,7 +198,7 @@ def to_tg_html(node, links, source):
             new = convert_amazon(href)
             if new:
                 links.append(new)
-                shown = html.escape(new, quote=False) if text.strip().startswith("http") else html.escape(text, quote=False)
+                shown = "Vedi su Amazon" if text.strip().startswith("http") else html.escape(text, quote=False)
                 out.append(f'<a href="{html.escape(new)}">{shown}</a>')
             else:
                 out.append(f'<a href="{html.escape(href)}">{to_tg_html(ch, links, source)}</a>')
@@ -207,6 +208,16 @@ def to_tg_html(node, links, source):
         else:
             out.append(to_tg_html(ch, links, source))
     return "".join(out)
+
+
+def plain_lines(body):
+    """Testo del post con a-capo veri (i <br> diventano \n)."""
+    b = BeautifulSoup(str(body), "html.parser")
+    for br in b.find_all("br"):
+        br.replace_with("\n")
+    for e in b.select("i.emoji"):
+        e.replace_with(e.get_text())
+    return b.get_text()
 
 
 def words_match(text, words):
@@ -230,6 +241,11 @@ def build_post(msg, fonte):
     text = to_tg_html(body, links, source).strip()
     if fonte.get("solo_offerte_amazon", True) and not links:
         return None, "non Amazon"
+    if CONFIG.get("usa_template", True):
+        nuovo = template.componi(plain_lines(body), CONFIG)
+        if nuovo:
+            return {"text": nuovo, "image": find_image(msg), "link": links[0] if links else None}, None
+        print(f"[{source}] formato non riconosciuto, uso il testo originale.")
     for old, new in REPLACE_TEXT.items():
         text = text.replace(old, new)
     text = re.sub(r"(?i)@?" + re.escape(source) + r"\b", DEST, text)

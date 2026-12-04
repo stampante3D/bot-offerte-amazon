@@ -1,0 +1,207 @@
+"""
+Template grafico unico per i post.
+Estrae titolo, prezzi, condizioni, coupon e venditore dal testo della fonte
+e li ricompone nello stile del canale. Se non riconosce il post restituisce None
+(il bot allora pubblica il testo originale ripulito).
+"""
+
+import html
+import re
+
+PRICE = r"(\d{1,3}(?:[.\s]\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)"
+PRICE_RE = re.compile(r"(?:€\s?" + PRICE + r"|" + PRICE + r"\s?€)")
+OLD_HINT = re.compile(r"invece di|anzich[eé]|nuovo a|prima|listino|era a|prezzo pieno|consigliato", re.I)
+SAVING_HINT = re.compile(r"\(\s*-|risparmi|-\s*$", re.I)
+HEADERS = re.compile(
+    r"offerta amazon seconda mano|amazon seconda mano|seconda mano|prezzo bomba!*|offerta lampo|"
+    r"minimo storico|prezzo al minimo storico|errore di prezzo|super offerta|offertona|"
+    r"top offerta|warehouse|🇨🇳 ?aliexpress|amazon\b", re.I)
+CUT_TITLE = re.compile(r"💰|📉|🔎|🛒|👉|💶|💸|🏷|€|https?://")
+SKIP_LINE = re.compile(r"venduto|spedit|condizion|link affiliato|acquista|#adv|iscriviti|coupon|codice|"
+                       r"consegna|garanzia|pezzo unico|disponibil", re.I)
+
+COND = [
+    (r"come nuovo", "Come nuovo"),
+    (r"ottime condizioni|condizioni ottime", "Ottime condizioni"),
+    (r"buone condizioni|condizioni buone", "Buone condizioni"),
+    (r"condizioni accettabili|accettabile", "Condizioni accettabili"),
+    (r"ricondizionat", "Ricondizionato"),
+]
+SHOUT = re.compile(r"prezzo|offerta|affare|sconto|imperdibile|assurdo|bomba|pazzesco|errore|top|wow", re.I)
+
+CATEGORIE = [
+    ("obiettivi", r"obiettiv|\blens\b|\bmm f/?\d|teleobiettivo|grandangolo"),
+    ("fotocamere", r"fotocamer|mirrorless|reflex|compatta|instax|polaroid|usa e getta"),
+    ("droni", r"\bdrone|\bdji (mini|air|mavic|avata|neo|flip)"),
+    ("gimbal", r"gimbal|stabilizzator|\bosmo (mobile|pocket)|\brs ?\d"),
+    ("actioncam", r"action ?cam|gopro|insta360|osmo action"),
+    ("audio", r"microfon|\brode\b|røde|hollyland|saramonic|\bboya\b|lavalier|registratore|cuffie|auricolari|airpods"),
+    ("luci", r"\bflash\b|\bled\b|softbox|illuminator|pannello|godox|aputure|neewer.*luce|luce"),
+    ("treppiedi", r"treppiede|cavallett|monopiede|tripod"),
+    ("memorie", r"\bsd\b|microsd|cfexpress|\bssd\b|hard disk|disco|sandisk|lexar|chiavetta"),
+    ("computer", r"macbook|\bimac\b|mac mini|\bipad\b|laptop|notebook|\bpc\b|monitor|tablet|tastiera|mouse"),
+    ("accessori", r"smallrig|cage|gabbia|zaino|borsa|filtr|batteri|caricator|power ?bank|cavo|hub"),
+]
+MARCHI = ["sony", "canon", "nikon", "fujifilm", "panasonic", "lumix", "olympus", "sigma", "tamron",
+          "samyang", "viltrox", "dji", "gopro", "insta360", "godox", "smallrig", "rode", "ulanzi",
+          "neewer", "manfrotto", "apple", "sandisk", "lexar", "samsung", "logitech", "kodak", "zhiyun",
+          "hollyland", "elgato", "aputure", "tilta", "leica", "ricoh"]
+
+
+def _to_float(p):
+    p = p.replace(" ", "").replace(".", "").replace(",", ".")
+    try:
+        return float(p)
+    except ValueError:
+        return None
+
+
+def _fmt(p):
+    v = _to_float(p)
+    if v is None:
+        return p + "€"
+    s = f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return s + "€"
+
+
+def _prices(line):
+    out = []
+    for m in PRICE_RE.finditer(line):
+        raw = m.group(1) or m.group(2)
+        before = line[max(0, m.start() - 3):m.start()]
+        out.append((raw, m.start(), "-" in before or "(" in before))
+    return out
+
+
+def _clean_title(t, max_len):
+    t = HEADERS.sub(" ", t)
+    t = CUT_TITLE.split(t)[0]
+    t = re.sub(r"^[^\wÀ-ÿ]+", "", t)          # emoji/simboli iniziali
+    t = re.sub(r"[\s\-–|:,]+$", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    # titoli Amazon "Nome - descrizione, specifiche…": tengo il nome se basta
+    if len(t) > 55:
+        m = re.match(r"(.{18,}?)\s+[-–|]\s+", t) or re.match(r"(.{25,}?),\s", t)
+        if m:
+            t = m.group(1).strip()
+    if len(t) > max_len:
+        cut = t[:max_len].rsplit(" ", 1)[0].rstrip(",;-–")
+        t = cut + "…"
+    return t
+
+
+def estrai(plain):
+    """plain: testo del post con \\n al posto degli a-capo."""
+    lines = [l.strip() for l in plain.split("\n") if l.strip()]
+    low = plain.lower()
+    dati = {"titolo": None, "prezzo": None, "vecchio": None, "condizione": None,
+            "venditore": None, "coupon": None, "minimo": "minimo storico" in low,
+            "lampo": "offerta lampo" in low or "⚡" in plain,
+            "usato": bool(re.search(r"seconda mano|usato|ricondizionat|warehouse", low))}
+
+    # titolo: prima riga "vera" (dopo aver tolto intestazioni ed emoji)
+    for l in lines:
+        if SKIP_LINE.search(l) and not HEADERS.search(l):
+            continue
+        letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", l)
+        if letters and letters.isupper() and SHOUT.search(l) and not PRICE_RE.search(l):
+            continue  # intestazioni urlate tipo "PREZZO ASSURDO!!!"
+        t = _clean_title(l, 75)
+        if len(re.sub(r"[^A-Za-zÀ-ÿ]", "", t)) >= 4 and not t.lower().startswith(("http", "solo ", "a soli")):
+            dati["titolo"] = t
+            break
+
+    # prezzi
+    for l in lines:
+        ps = _prices(l)
+        if not ps:
+            continue
+        for raw, pos, is_saving in ps:
+            if is_saving or SAVING_HINT.search(l[max(0, pos - 12):pos]):
+                continue
+            hint_before = OLD_HINT.search(l[:pos])
+            if dati["prezzo"] is None and not hint_before:
+                dati["prezzo"] = raw
+            elif dati["vecchio"] is None and (hint_before or dati["prezzo"] is not None):
+                dati["vecchio"] = raw
+        if dati["prezzo"] and dati["vecchio"]:
+            break
+
+    # condizioni: accetto solo le diciture ufficiali Amazon
+    for rx, nome in COND:
+        if re.search(rx, low):
+            dati["condizione"] = nome
+            dati["usato"] = True
+            break
+
+    m = re.search(r"(venduto (?:e spedito )?da [^\n•#|👉🛒]{2,60})", plain, re.I)
+    if m:
+        dati["venditore"] = m.group(1).strip().rstrip(".")[:70]
+        dati["venditore"] = dati["venditore"][0].upper() + dati["venditore"][1:]
+
+    if not dati["venditore"] and dati["usato"] and re.search(r"garanzia amazon|spedizione e garanzia|spedito da amazon", low):
+        dati["venditore"] = "Garanzia e spedizione Amazon"
+
+    if re.search(r"coupon", low):
+        dati["coupon"] = "Spunta la casella coupon nella pagina"
+    m = re.search(r"codice(?: sconto)?\s*:?\s*[\"“«]?([A-Z0-9]{4,20})\b", plain)
+    if m:
+        dati["coupon"] = f"Codice sconto: <code>{m.group(1)}</code>"
+    return dati
+
+
+def hashtags(titolo):
+    t = titolo.lower()
+    tags = []
+    for nome, rx in CATEGORIE:
+        if re.search(rx, t):
+            tags.append("#" + nome)
+            break
+    for marca in MARCHI:
+        if re.search(r"(?<![a-z])" + marca + r"(?![a-z])", t):
+            tags.append("#" + marca)
+            break
+    return " ".join(tags)
+
+
+def componi(plain, cfg):
+    """Restituisce il testo HTML del post nel template, oppure None se non riconosciuto."""
+    d = estrai(plain)
+    if not d["titolo"] or not d["prezzo"]:
+        return None
+    cur = _to_float(d["prezzo"])
+    old = _to_float(d["vecchio"]) if d["vecchio"] else None
+    if old is not None and (cur is None or old <= cur):
+        old = None
+
+    if d["usato"]:
+        badge = "♻️ <b>USATO</b>" + (f" · {html.escape(d['condizione'])}" if d["condizione"] else "")
+    elif d["lampo"]:
+        badge = "⚡ <b>OFFERTA LAMPO</b>"
+    elif d["minimo"]:
+        badge = "📉 <b>MINIMO STORICO</b>"
+    else:
+        badge = "🔥 <b>OFFERTA</b>"
+
+    righe = [badge, "", f"<b>{html.escape(d['titolo'])}</b>", ""]
+    prezzo = f"💰 <b>{_fmt(d['prezzo'])}</b>"
+    if old:
+        pct = round((1 - cur / old) * 100)
+        prezzo += f"   <s>{_fmt(d['vecchio'])}</s>" + (" nuovo" if d["usato"] else "")
+        if pct >= 3:
+            prezzo += f"   <b>-{pct}%</b>"
+    righe.append(prezzo)
+    if d["coupon"]:
+        righe.append("🎟️ " + (d["coupon"] if d["coupon"].startswith("Codice") else html.escape(d["coupon"])))
+    if d["venditore"]:
+        righe.append("📦 " + html.escape(d["venditore"]))
+    tags = hashtags(d["titolo"])
+    if d["usato"]:
+        tags = (tags + " #usato").strip()
+    righe.append("")
+    if tags:
+        righe.append(tags)
+    nota = cfg.get("nota_finale", "Link affiliato")
+    if nota:
+        righe.append(f"<i>{html.escape(nota)}</i>")
+    return "\n".join(righe).strip()
