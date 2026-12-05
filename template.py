@@ -287,3 +287,18 @@ def dati_grafica(testo):
     return {"prezzo": _fmt(d["prezzo"]) if cur else None,
             "vecchio": _fmt(d["vecchio"]) if (cur and old and old > cur) else None,
             "etichetta": etichetta(d)}
+
+
+def sconto_debole(plain, cfg):
+    """True se lo sconto è troppo piccolo: sotto il X% (salvo risparmi grossi) o pochi euro."""
+    s = (cfg or {}).get("sconto_minimo") or {}
+    d = estrai(plain)
+    if not d["prezzo"] or not d["vecchio"]:
+        return False
+    cur, old = _to_float(d["prezzo"]), _to_float(d["vecchio"])
+    if not cur or not old or old <= cur:
+        return False
+    risparmio, pct = old - cur, (old - cur) / old * 100
+    if risparmio < s.get("euro", 5):
+        return True
+    return pct < s.get("percento", 10) and risparmio < s.get("percento_ok_sopra_euro", 50)

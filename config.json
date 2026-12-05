@@ -174,6 +174,17 @@
     "xiaomi redmi",
     "oppo",
     "realme",
-    "motorola"
-  ]
+    "motorola",
+    "mouse",
+    "tastiera",
+    "keyboard",
+    "mousepad",
+    "tappetino",
+    "desk mat"
+  ],
+  "sconto_minimo": {
+    "percento": 10,
+    "euro": 5,
+    "percento_ok_sopra_euro": 50
+  }
 }

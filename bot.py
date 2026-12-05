@@ -250,6 +250,8 @@ def build_post(msg, fonte):
         return None, "fuori tema"
     if words_match(plain, (fonte.get("parole_da_escludere") or []) + SEMPRE_ESCLUSE):
         return None, "parola esclusa"
+    if template.sconto_debole(plain, CONFIG):
+        return None, "sconto troppo piccolo"
     links = []
     text = to_tg_html(body, links, source).strip()
     if fonte.get("solo_offerte_amazon", True) and not links:
@@ -289,6 +291,8 @@ def voci_lista(testo, links, fonte, massimo):
         if incluse and not words_match(low, incluse):
             continue
         if words_match(low, (fonte.get("parole_da_escludere") or []) + SEMPRE_ESCLUSE):
+            continue
+        if fonte and template.sconto_debole(re.sub(r"⟦\d+⟧", "", v), CONFIG):
             continue
         if a_blocchi:
             testo_post = template.componi(v, CONFIG, link)
