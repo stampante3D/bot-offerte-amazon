@@ -341,6 +341,41 @@ def build_lista(msg, fonte):
     return voci_lista(b.get_text(), links, fonte, int(fonte.get("max_offerte_da_lista", 4)))
 
 
+def raccolta(voci, immagine=None):
+    """Un solo post per un elenco di offerte: foto della fonte + ogni offerta con prezzo e link."""
+    if len(voci) == 1:
+        v = dict(voci[0])
+        v["image"] = immagine or v.get("image")
+        return v
+    blocchi, usate = [], []
+    testa = "🔥 <b><i>OFFERTE DEL GIORNO</i></b> 🔥"
+    for v in voci:
+        titolo = html.escape(template._clean_title(v.get("scheda_titolo") or "Offerta", 90))
+        if v.get("vecchio") and v.get("prezzo"):
+            prezzo = f"💰 <s>{v['vecchio']}</s> ➜ <b>{v['prezzo']}</b>"
+        elif v.get("prezzo"):
+            prezzo = f"💰 <b>{v['prezzo']}</b>"
+        else:
+            prezzo = ""
+        et = v.get("etichetta")
+        if et == "MINIMO STORICO":
+            prezzo += " 📉 <i>minimo storico</i>"
+        elif et == "USATO GARANTITO AMAZON":
+            prezzo += " ♻️ <i>usato garantito</i>"
+        elif et == "OFFERTA LAMPO":
+            prezzo += " ⚡️ <i>lampo</i>"
+        b = f"👀 <b>{titolo}</b>\n" + (prezzo.strip() + "\n" if prezzo.strip() else "") + \
+            f'🔎 <a href="{_href(v["link"])}">Vedi su Amazon</a>'
+        prova = "\n\n".join([testa] + blocchi + [b])
+        if len(BeautifulSoup(prova, "html.parser").get_text()) > 1000:
+            break
+        blocchi.append(b)
+        usate.append(v)
+    return {"text": "\n\n".join([testa] + blocchi), "image": immagine, "link": None,
+            "prezzo": None, "vecchio": None, "etichetta": "OFFERTA DEL GIORNO",
+            "chiavi": [offer_key(v["link"]) for v in usate], "raccolta": True}
+
+
 def lista_da_messaggio(testo, urls_extra=()):
     """Messaggio inoltrato al bot con un elenco di offerte: un post per voce (max 10)."""
     links = []
@@ -450,7 +485,7 @@ def publish(post):
         markup = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": post["link"]}]]}
 
     # 0) nessuna foto: la prendo dall'anteprima del link (canale bozze)
-    if not post["image"] and post.get("link") and BOZZE:
+    if not post["image"] and post.get("link") and BOZZE and not post.get("raccolta"):
         post["image"] = anteprima(post["link"])["img"]
 
     # 1) foto vera caricata dal bot (resa migliore, funziona con tutte le fonti)
@@ -563,8 +598,9 @@ def run_fonte(fonte, state, now, pausa):
             print(f"[{ch}] #{p['id']} troppo vecchio, salto.")
             continue
         lista = build_lista(p["node"], fonte) if fonte.get("elenchi", True) else []
+        lista = [v for v in lista if offer_key(v["link"]) not in state["pubblicati"]]
         if lista:
-            posts = lista
+            posts = [raccolta(lista, find_image(p["node"]))]
         elif n_link_amazon(p["node"]) >= 3:
             print(f"[{ch}] #{p['id']} elenco senza offerte valide, salto.")
             continue
@@ -584,8 +620,9 @@ def run_fonte(fonte, state, now, pausa):
             try:
                 publish(post)
                 n += 1
-                if key:
-                    state["pubblicati"][key] = int(now.timestamp())
+                for k in [key] + post.get("chiavi", []):
+                    if k:
+                        state["pubblicati"][k] = int(now.timestamp())
                 print(f"[{ch}] #{p['id']} pubblicato.")
             except Exception as e:  # un post difettoso non blocca gli altri
                 print(f"[{ch}] #{p['id']} errore: {e}")
@@ -700,19 +737,22 @@ def link_manuali(state):
         inoltrato = bool(m.get("forward_origin") or m.get("forward_from_chat") or m.get("forward_from"))
         voci = lista_da_messaggio(testo)
         if voci:
-            ok = 0
-            for post in voci:
-                key = offer_key(post["link"])
-                try:
+            post = raccolta(voci)
+            try:
+                foto = scarica_foto_telegram(m["photo"][-1]["file_id"]) if m.get("photo") else None
+                if foto:
+                    post["image"] = "telegram"
+                    invia_foto(post, foto)
+                else:
                     publish(post)
-                    ok += 1
-                    if key:
-                        state["pubblicati"][key] = int(datetime.now(timezone.utc).timestamp())
-                except Exception as e:
-                    print("[manuale] errore voce elenco:", e)
-            n += ok
-            rispondi(chat["id"], f"✅ Elenco diviso: pubblicate {ok} offerte su {DEST}")
-            print(f"[manuale] elenco: {ok} offerte pubblicate.")
+                for k in post.get("chiavi", []) + [offer_key(post.get("link"))]:
+                    if k:
+                        state["pubblicati"][k] = int(datetime.now(timezone.utc).timestamp())
+                n += 1
+                rispondi(chat["id"], f"✅ Pubblicate {len(post.get('chiavi') or [1])} offerte in un post su {DEST}")
+            except Exception as e:
+                rispondi(chat["id"], f"❌ Non sono riuscito a pubblicare: {html.escape(str(e))}")
+                print("[manuale] errore elenco:", e)
             continue
         nota = re.sub(r"https?://\S+", "", testo)
         inoltrato = bool(m.get("forward_origin") or m.get("forward_from_chat") or m.get("forward_from"))
