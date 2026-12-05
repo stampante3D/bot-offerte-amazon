@@ -184,7 +184,7 @@
   ],
   "sconto_minimo": {
     "percento": 10,
-    "euro": 5,
+    "euro": 0,
     "percento_ok_sopra_euro": 50
   }
 }
