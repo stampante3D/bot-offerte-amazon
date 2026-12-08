@@ -50,8 +50,9 @@ MARCHI = ["sony", "canon", "nikon", "fujifilm", "panasonic", "lumix", "olympus",
 
 
 def _href(url):
-    """Telegram non decodifica le entità negli href: lascio & così com'è, proteggo solo le virgolette."""
-    return url.replace('"', "%22").replace("<", "%3C").replace(">", "%3E")
+    """Link dentro href="...": la & va scritta &amp; (regola di Telegram per l'HTML).
+    Lasciata nuda, Telegram salvava il link con "&amp;tag=" e Amazon perdeva il tag affiliato."""
+    return html.escape(html.unescape(url), quote=True)
 
 
 def _to_float(p):
@@ -88,9 +89,9 @@ def _clean_title(t, max_len):
     t = re.sub(r"[\s\-–|:,]+$", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     # titoli Amazon "Nome - descrizione, specifiche…": tengo il nome se basta
-    if len(t) > 200:
-        m = re.match(r"(.{18,}?)\s+[-–|]\s+", t) or re.match(r"(.{25,}?),\s", t)
-        if m:
+    if len(t) > 90:
+        m = re.match(r"(.{30,}?)\s+[-–|]\s+", t) or re.match(r"(.{40,}?),\s", t)
+        if m and len(m.group(1)) <= max_len:
             t = m.group(1).strip()
     if len(t) > max_len:
         cut = t[:max_len].rsplit(" ", 1)[0].rstrip(",;-–")
@@ -104,7 +105,7 @@ def estrai(plain):
     low = plain.lower()
     dati = {"titolo": None, "prezzo": None, "vecchio": None, "condizione": None,
             "venditore": None, "coupon": None, "minimo": "minimo storico" in low,
-            "lampo": "offerta lampo" in low or "⚡" in plain,
+            "lampo": "lampo" in low,  # i ⚡️ da soli sono decorazione, non offerta lampo
             "usato": bool(re.search(r"seconda mano|usato|ricondizionat|warehouse", low))}
 
     # titolo: se la fonte lo marca con 📦 o 👀 uso quella riga, altrimenti la prima riga "vera"

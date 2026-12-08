@@ -260,7 +260,8 @@ def build_post(msg, fonte):
         pl = plain_lines(body)
         nuovo = template.componi(pl, CONFIG, links[0] if links else None)
         if nuovo:
-            return dict({"text": nuovo, "image": find_image(msg), "link": links[0] if links else None},
+            return dict({"text": nuovo, "image": find_image(msg), "link": links[0] if links else None,
+                         "scheda_titolo": template.estrai(pl)["titolo"]},
                         **template.dati_grafica(pl)), None
         print(f"[{source}] formato non riconosciuto, uso il testo originale.")
     for old, new in REPLACE_TEXT.items():
@@ -375,7 +376,10 @@ def raccolta(voci, immagine=None):
             break
         blocchi.append(b)
         usate.append(v)
+    pulsanti = [[{"text": "🛒 " + template._clean_title(v.get("scheda_titolo") or "Offerta", 28), "url": v["link"]}]
+                for v in usate]
     return {"text": "\n\n".join([testa] + blocchi), "image": immagine, "link": None,
+            "link_foto": usate[0]["link"] if usate else None, "pulsanti": pulsanti,
             "prezzo": None, "vecchio": None, "etichetta": "OFFERTA DEL GIORNO",
             "chiavi": [offer_key(v["link"]) for v in usate], "raccolta": True}
 
@@ -431,10 +435,10 @@ def anteprima(link):
             except Exception:
                 pass
         try:
-            p = requests.get(f"https://t.me/s/{BOZZE}", params={"before": mid + 1, "_": int(time.time())},
+            p = requests.get(f"https://t.me/{BOZZE}/{mid}", params={"embed": 1, "mode": "tme", "_": int(time.time())},
                              headers=UA, timeout=20)
             soup = BeautifulSoup(p.text, "html.parser")
-            msg = soup.select_one(f'.tgme_widget_message[data-post$="/{mid}"]')
+            msg = soup.select_one(".tgme_widget_message")
             if not msg:
                 continue
             el = msg.select_one(".link_preview_image, .link_preview_right_image")
@@ -483,18 +487,53 @@ def scarica_immagine(url):
     return None, None
 
 
+def foto_amazon(link):
+    """Foto pulita del prodotto presa da Amazon tramite il codice ASIN (non sempre disponibile)."""
+    m = ASIN_RE.search(link or "")
+    if not m or DRY_RUN:
+        return None
+    asin = m.group(1).upper()
+    for url in (f"https://m.media-amazon.com/images/P/{asin}.01._SCLZZZZZZZ_.jpg",
+                f"https://images-eu.ssl-images-amazon.com/images/P/{asin}.01.LZZZZZZZ.jpg"):
+        data, ctype = scarica_immagine(url)
+        if data and len(data) > 5000:
+            return data
+    return None
+
+
+def foto_pulita(link):
+    """Prima Amazon diretto, poi l'anteprima di Telegram nel canale bozze."""
+    data = foto_amazon(link)
+    if data:
+        return data
+    if BOZZE and link:
+        img = anteprima(link)["img"]
+        if img:
+            data, _ = scarica_immagine(img)
+            return data
+    return None
+
+
 def publish(post):
     markup = None
-    if post["link"] and BUTTON_TEXT:
+    if post.get("pulsanti"):
+        markup = {"inline_keyboard": post["pulsanti"]}
+    elif post["link"] and BUTTON_TEXT:
         markup = {"inline_keyboard": [[{"text": BUTTON_TEXT, "url": post["link"]}]]}
 
-    # 0) nessuna foto: la prendo dall'anteprima del link (canale bozze)
-    if not post["image"] and post.get("link") and BOZZE and not post.get("raccolta"):
-        post["image"] = anteprima(post["link"])["img"]
+    # 0) foto pulita del prodotto (Amazon o anteprima Telegram): niente grafiche di altri canali
+    #    con il loro prezzo stampato sopra. La foto della fonte resta solo come riserva.
+    link_foto = post.get("link") or post.get("link_foto")
+    pulita = foto_pulita(link_foto) if link_foto else None
+    if pulita:
+        post["image"] = "amazon"
 
     # 1) foto vera caricata dal bot (resa migliore, funziona con tutte le fonti)
     if post["image"] and len(BeautifulSoup(post["text"], "html.parser").get_text()) <= 1000:
-        data, ctype = (None, None) if DRY_RUN else scarica_immagine(post["image"])
+        if pulita:
+            data, ctype = pulita, "image/jpeg"
+        else:
+            data, ctype = (None, None) if DRY_RUN else scarica_immagine(post["image"])
         if DRY_RUN:
             print("[DRY] sendPhoto", post["image"]); print(post["text"]); return
         if data and CONFIG.get("grafica_canale", True):
@@ -540,7 +579,7 @@ def publish(post):
     payload = {"chat_id": DEST, "text": post["text"], "parse_mode": "HTML"}
     if markup:
         payload["reply_markup"] = markup
-    if post["image"]:
+    if post["image"] and post["image"].startswith("http"):
         payload["link_preview_options"] = {"url": post["image"], "prefer_large_media": True,
                                            "show_above_text": True}
     elif post.get("anteprima_link") and post.get("link"):
@@ -773,9 +812,19 @@ def link_manuali(state):
                      "scheda_titolo": template.estrai(testo if inoltrato else nota)["titolo"]},
                     **template.dati_grafica(testo))
         try:
-            data = scarica_foto_telegram(m["photo"][-1]["file_id"]) if m.get("photo") else None
-            if not data:  # foto dell'anteprima del post inoltrato o del link Amazon
-                for img_url in immagini_anteprima(m) + ([ant["img"]] if ant["img"] else [anteprima(link)["img"]]):
+            data = None
+            if m.get("photo") and not inoltrato:  # foto scattata/scelta da te: la uso così com'è
+                data = scarica_foto_telegram(m["photo"][-1]["file_id"])
+            if not data:  # post inoltrato: foto pulita del prodotto, non la grafica dell'altro canale
+                data = foto_amazon(link)
+                if not data and ant["img"]:
+                    data, _ = scarica_immagine(ant["img"])
+                if not data:
+                    data = foto_pulita(link)
+            if not data and m.get("photo"):
+                data = scarica_foto_telegram(m["photo"][-1]["file_id"])
+            if not data:  # ultima riserva: immagine dell'anteprima del post inoltrato
+                for img_url in immagini_anteprima(m):
                     data, _ = scarica_immagine(img_url)
                     if data:
                         break
